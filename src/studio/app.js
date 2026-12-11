@@ -1,0 +1,497 @@
+import { MapView, el } from "../ui/mapview.js";
+import { emptyMap, uid, index, checks, nodeLabel, edgeLength } from "../core/map.js";
+import { pickScale } from "../pipeline/index.js";
+import { matchVertical } from "../pipeline/link.js";
+import * as store from "./store.js";
+
+const $ = s => document.querySelector(s);
+const S = { map: null, floor: null, tool: "select", sel: null, pending: null, urls: new Map(), dismissed: new Set() };
+const view = new MapView($("#host"));
+const TOOLS = [
+  ["select", "Select / move", "Tap a point or line to edit it. Drag points to move them."],
+  ["path", "Draw corridor", "Tap to add corridor points; each joins the last. Tap an existing point to join it. Esc to finish."],
+  ["room", "Room", "Tap where the room's door is, then name it."],
+  ["toilet", "Toilet", "Tap where the toilet door is."],
+  ["entrance", "Entrance", "Tap a building entrance."],
+  ["stairs", "Stairs", "Tap the stairs. Then use Link to join them to the floor above."],
+  ["lift", "Lift", "Tap the lift."],
+  ["link", "Link", "Tap two points to join them. Change floor between taps to link stairs, lifts or bridges."],
+  ["delete", "Delete", "Tap a point or line to delete it."],
+  ["scale", "Set scale", "Tap both ends of something whose real length you know."],
+];
+
+function toast(msg, ms = 2500) { const t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), ms); }
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+// ---------- persistence ----------
+let saveTimer;
+function changed(redraw = true) {
+  $("#saved").textContent = "Saving…";
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => { await store.put("projects", S.map.id, S.map); localStorage.setItem("studio.last", S.map.id); $("#saved").textContent = "Saved"; refreshIssues(); }, 400);
+  if (redraw) render();
+}
+async function imageUrl(fid) {
+  if (S.urls.has(fid)) return S.urls.get(fid);
+  const blob = await store.get("images", fid);
+  const url = blob ? URL.createObjectURL(blob) : "";
+  S.urls.set(fid, url);
+  return url;
+}
+async function listProjects() {
+  const ids = await store.keys("projects");
+  const sel = $("#projects"); sel.innerHTML = "";
+  for (const id of ids) { const p = await store.get("projects", id); const o = new Option(p.name || "Untitled campus", id); sel.add(o); }
+  sel.value = S.map?.id || "";
+}
+async function openProject(id) {
+  const p = id && await store.get("projects", id);
+  S.map = p || emptyMap("");
+  for (const u of S.urls.values()) URL.revokeObjectURL(u);
+  S.urls.clear(); S.sel = null; S.pending = null;
+  S.floor = S.map.floors[0]?.id || null;
+  $("#campusName").value = S.map.name;
+  if (!p) await store.put("projects", S.map.id, S.map);
+  localStorage.setItem("studio.last", S.map.id);
+  await listProjects();
+  await showFloor(S.floor, true);
+  refreshIssues();
+}
+
+// ---------- side panel ----------
+function renderSide() {
+  const box = $("#buildings"); box.innerHTML = "";
+  if (!S.map.buildings.length) box.innerHTML = '<p class="muted">No buildings yet. Add the floor-plan PDFs of a building to start.</p>';
+  for (const b of S.map.buildings) {
+    const d = document.createElement("div"); d.className = "bld";
+    d.innerHTML = `<div class="bld-name"><span>${esc(b.name)}</span><button data-b="${b.id}" class="ren">Edit</button></div>`;
+    for (const f of S.map.floors.filter(f => f.building === b.id).sort((a, c) => a.level - c.level)) {
+      const btn = document.createElement("button");
+      btn.className = "floor" + (f.id === S.floor ? " on" : "");
+      btn.textContent = `${f.name}  ·  level ${f.level}`;
+      btn.onclick = () => showFloor(f.id, true);
+      d.appendChild(btn);
+    }
+    d.querySelector(".ren").onclick = () => { S.sel = { type: "building", id: b.id }; renderProps(); };
+    box.appendChild(d);
+  }
+}
+
+function allIssues() {
+  const list = [];
+  for (const i of S.map.issues || []) if (!S.dismissed.has(i.id) && !i.done) list.push({ ...i, src: "draft" });
+  for (const c of checks(S.map)) list.push({ ...c, src: "check" });
+  return list;
+}
+function refreshIssues() {
+  const list = allIssues();
+  $("#issueCount").textContent = list.length ? `(${list.length})` : "";
+  const box = $("#issues"); box.innerHTML = "";
+  if (!list.length) { box.innerHTML = '<p class="muted">No problems found.</p>'; return; }
+  const floorName = id => { const f = S.map.floors.find(f => f.id === id); const b = f && S.map.buildings.find(b => b.id === f.building); return f ? `${b?.name || ""} ${f.name}` : ""; };
+  for (const i of list.slice(0, 300)) {
+    const d = document.createElement("div"); d.className = "issue";
+    d.innerHTML = `<b>${esc(floorName(i.floor))}</b> ${esc(i.msg)}` + (i.src === "draft" ? ' <button class="dis">Done</button>' : "");
+    d.onclick = async (e) => {
+      if (e.target.classList.contains("dis")) { const o = S.map.issues.find(x => x.id === i.id); if (o) o.done = true; changed(); return; }
+      await showFloor(i.floor);
+      const n = i.node && S.map.nodes.find(n => n.id === i.node);
+      const x = n ? n.x : i.x, y = n ? n.y : i.y;
+      if (x != null) view.centerOn(x, y, Math.max(view.t.k, 1));
+      if (n) { S.sel = { type: "node", id: n.id }; renderProps(); }
+      S.flash = x != null ? [x, y] : null; render();
+    };
+    box.appendChild(d);
+  }
+}
+
+// ---------- tools ----------
+function renderTools() {
+  const box = $("#tools"); box.innerHTML = "";
+  for (const [id, name] of TOOLS) {
+    const b = document.createElement("button"); b.textContent = name; b.className = S.tool === id ? "on" : "";
+    b.onclick = () => setTool(id); box.appendChild(b);
+  }
+  const fit = document.createElement("button"); fit.textContent = "Fit"; fit.onclick = () => view.fit(); box.appendChild(fit);
+  hint();
+}
+function setTool(id) { S.tool = id; S.pending = null; renderTools(); render(); }
+function hint(msg) { $("#hint").textContent = msg || TOOLS.find(t => t[0] === S.tool)?.[2] || ""; }
+
+// ---------- drawing ----------
+async function showFloor(fid, fit) {
+  S.floor = fid;
+  const f = S.map.floors.find(f => f.id === fid);
+  if (!f) { view.setImage("", 1, 1); render(); renderSide(); return; }
+  view.setImage(await imageUrl(fid), f.w, f.h);
+  if (fit) view.fit();
+  render(); renderSide();
+}
+
+function render() {
+  const L = view.layers;
+  for (const k in L) L[k].innerHTML = "";
+  const f = S.map.floors.find(f => f.id === S.floor);
+  if (!f) { renderProps(); return; }
+  const nodes = new Map(S.map.nodes.map(n => [n.id, n]));
+  const here = S.map.nodes.filter(n => n.floor === f.id);
+  const linked = new Set();
+  for (const e of S.map.edges) {
+    const a = nodes.get(e.a), b = nodes.get(e.b); if (!a || !b) continue;
+    if (a.floor !== b.floor) { if (a.floor === f.id) linked.add(a.id); if (b.floor === f.id) linked.add(b.id); continue; }
+    if (a.floor !== f.id) continue;
+    const cls = (e.closed ? "closed " : "") + (S.sel?.type === "edge" && S.sel.id === e.id ? "sel" : "");
+    el("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: cls }, L.edges);
+    const hit = el("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: "hit", "data-e": e.id }, L.edges);
+  }
+  for (const n of here) {
+    const r = n.type === "passage" ? 3 : 6;
+    const c = el("circle", { cx: n.x, cy: n.y, r, class: `${n.type}${linked.has(n.id) ? " linked" : ""}${S.sel?.type === "node" && S.sel.id === n.id ? " sel" : ""}`, "data-n": n.id }, L.nodes);
+    c.style.r = `calc(${r}px / var(--k))`;
+    if (n.type !== "passage" && (n.ref || n.name)) { const t = el("text", { x: n.x + 8 / view.t.k, y: n.y - 6 / view.t.k }, L.nodes); t.textContent = n.ref || n.name; }
+  }
+  for (const i of allIssues()) if (i.floor === f.id && i.x != null) { const s = 9; el("rect", { x: i.x - s, y: i.y - s, width: 2 * s, height: 2 * s }, L.overlay); }
+  if (S.pending?.from) { const a = nodes.get(S.pending.from); if (a && a.floor === f.id && S.pending.cursor) el("line", { x1: a.x, y1: a.y, x2: S.pending.cursor[0], y2: S.pending.cursor[1] }, L.overlay); }
+  if (S.pending?.p1) el("circle", { cx: S.pending.p1[0], cy: S.pending.p1[1], r: 5, fill: "#1f5eff" }, L.overlay);
+  if (S.flash) el("circle", { cx: S.flash[0], cy: S.flash[1], r: 22, fill: "none", stroke: "#e6007e", "stroke-width": 4 }, L.overlay);
+  renderProps();
+}
+view.onViewChange = () => { if (!S._raf) S._raf = requestAnimationFrame(() => { S._raf = 0; for (const t of view.layers.nodes.querySelectorAll("text")) { /* sizes follow --k */ } }); };
+
+// ---------- hit testing ----------
+function nodeAt(p, floor = S.floor, px = 12) {
+  const tol = px / view.t.k; let best = null, bd = tol;
+  for (const n of S.map.nodes) { if (n.floor !== floor) continue; const d = Math.hypot(n.x - p[0], n.y - p[1]); if (d < bd) { bd = d; best = n; } }
+  return best;
+}
+function edgeAt(p, px = 8) {
+  const tol = px / view.t.k, nodes = new Map(S.map.nodes.map(n => [n.id, n]));
+  let best = null, bd = tol, bt = 0;
+  for (const e of S.map.edges) {
+    const a = nodes.get(e.a), b = nodes.get(e.b); if (!a || !b || a.floor !== S.floor || b.floor !== S.floor) continue;
+    const vx = b.x - a.x, vy = b.y - a.y, L2 = vx * vx + vy * vy || 1;
+    const t = Math.max(0, Math.min(1, ((p[0] - a.x) * vx + (p[1] - a.y) * vy) / L2));
+    const d = Math.hypot(a.x + t * vx - p[0], a.y + t * vy - p[1]);
+    if (d < bd) { bd = d; best = e; bt = t; }
+  }
+  return best && { e: best, t: bt };
+}
+function addNode(p, type, extra = {}) {
+  const n = { id: uid("n_"), floor: S.floor, x: +p[0].toFixed(1), y: +p[1].toFixed(1), type, ...extra };
+  S.map.nodes.push(n); return n;
+}
+function addEdge(a, b, extra = {}) {
+  if (a === b || S.map.edges.some(e => (e.a === a && e.b === b) || (e.a === b && e.b === a))) return null;
+  const e = { id: uid("e_"), a, b, ...extra }; S.map.edges.push(e); return e;
+}
+function splitEdge(hit) {
+  const { e, t } = hit, a = S.map.nodes.find(n => n.id === e.a), b = S.map.nodes.find(n => n.id === e.b);
+  const n = addNode([a.x + t * (b.x - a.x), a.y + t * (b.y - a.y)], "passage");
+  S.map.edges = S.map.edges.filter(x => x !== e);
+  addEdge(a.id, n.id, e.closed ? { closed: true } : {}); addEdge(n.id, b.id, e.closed ? { closed: true } : {});
+  return n;
+}
+function deleteNode(id) { S.map.nodes = S.map.nodes.filter(n => n.id !== id); S.map.edges = S.map.edges.filter(e => e.a !== id && e.b !== id); }
+// Point on the corridor network to join a new room/stairs to.
+function nearestCorridor(p) {
+  const hit = edgeAt(p, 80);
+  if (hit) { const a = S.map.nodes.find(n => n.id === hit.e.a), b = S.map.nodes.find(n => n.id === hit.e.b); if (a.type === "passage" && b.type === "passage") return hit.t < 0.05 ? a : hit.t > 0.95 ? b : splitEdge(hit); }
+  return nodeAt(p, S.floor, 80);
+}
+
+view.onDragStart = (e, p) => {
+  if (S.tool !== "select") return null;
+  const n = nodeAt(p); if (!n) return null;
+  S.sel = { type: "node", id: n.id };
+  const start = [n.x, n.y];
+  return {
+    move(q) { n.x = +q[0].toFixed(1); n.y = +q[1].toFixed(1); render(); },
+    end(q, moved) { if (moved) changed(); else { n.x = start[0]; n.y = start[1]; render(); } },
+  };
+};
+view.svg.addEventListener("pointermove", e => { if (S.pending?.from) { S.pending.cursor = view.toMap(e.clientX, e.clientY); render(); } });
+
+view.onTap = (p) => {
+  S.flash = null;
+  if (!S.floor) return;
+  const n = nodeAt(p);
+  switch (S.tool) {
+    case "select": {
+      if (n) S.sel = { type: "node", id: n.id };
+      else { const h = edgeAt(p); S.sel = h ? { type: "edge", id: h.e.id } : null; }
+      render(); $("#props").classList.toggle("open", !!S.sel); break;
+    }
+    case "path": {
+      let m = n;
+      if (!m) { const h = edgeAt(p); m = h ? splitEdge(h) : addNode(p, "passage"); }
+      if (S.pending?.from) addEdge(S.pending.from, m.id);
+      S.pending = { from: m.id }; changed(); break;
+    }
+    case "room": case "toilet": case "entrance": case "stairs": case "lift": {
+      const m = addNode(p, S.tool);
+      const c = nearestCorridor(p);
+      if (c && c.id !== m.id) addEdge(m.id, c.id);
+      S.sel = { type: "node", id: m.id }; changed();
+      $("#props").classList.add("open");
+      setTimeout(() => $("#props input")?.focus(), 0);
+      break;
+    }
+    case "link": {
+      if (!n) { hint("Tap a point, not empty space."); return; }
+      if (!S.pending?.from) { S.pending = { from: n.id }; hint("Now tap the other end. You can switch floor first."); render(); return; }
+      const a = S.map.nodes.find(x => x.id === S.pending.from);
+      const kind = a.floor === n.floor ? undefined : (a.type === "lift" || n.type === "lift") ? "lift" : (a.type === "stairs" || n.type === "stairs") ? "stairs" : "bridge";
+      const e = addEdge(a.id, n.id, kind ? { kind } : {});
+      S.pending = null; S.sel = e ? { type: "edge", id: e.id } : null; hint(); changed(); break;
+    }
+    case "delete": {
+      if (n) { deleteNode(n.id); changed(); break; }
+      const h = edgeAt(p); if (h) { S.map.edges = S.map.edges.filter(e => e !== h.e); changed(); }
+      break;
+    }
+    case "scale": {
+      if (!S.pending?.p1) { S.pending = { p1: p }; hint("Now tap the other end."); render(); return; }
+      const d = Math.hypot(p[0] - S.pending.p1[0], p[1] - S.pending.p1[1]);
+      S.pending = null; hint(); render();
+      const m = parseFloat(prompt("Real length between the two points, in metres:", ""));
+      if (!(m > 0) || !d) return;
+      const f = S.map.floors.find(f => f.id === S.floor);
+      const all = confirm(`Use this scale for every floor of this building that came from the same PDF?`);
+      for (const g of S.map.floors) if (g === f || (all && g.building === f.building && g.source?.file === f.source?.file)) { g.mpp = m / d; g.est = false; g.scaleSource = "measured"; }
+      toast(`Scale set: ${(m / d * 100).toFixed(2)} cm per pixel`); changed(); break;
+    }
+  }
+};
+document.addEventListener("keydown", e => {
+  if (e.target.matches("input, select, textarea")) return;
+  if (e.key === "Escape") { S.pending = null; hint(); render(); }
+  if ((e.key === "Delete" || e.key === "Backspace") && S.sel) { removeSelected(); }
+});
+function removeSelected() {
+  if (S.sel?.type === "node") deleteNode(S.sel.id);
+  if (S.sel?.type === "edge") S.map.edges = S.map.edges.filter(e => e.id !== S.sel.id);
+  S.sel = null; changed();
+}
+
+// ---------- properties ----------
+function field(label, value, on, type = "text") {
+  const w = document.createElement("div");
+  w.innerHTML = `<label class="f">${esc(label)}</label><input type="${type}" value="${esc(value ?? "")}">`;
+  w.querySelector("input").onchange = ev => on(ev.target.value);
+  return w;
+}
+function selectField(label, value, options, on) {
+  const w = document.createElement("div");
+  w.innerHTML = `<label class="f">${esc(label)}</label><select>${options.map(([v, t]) => `<option value="${v}" ${v === value ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>`;
+  w.querySelector("select").onchange = ev => on(ev.target.value);
+  return w;
+}
+function renderProps() {
+  const P = $("#props"); P.innerHTML = "";
+  const f = S.map.floors.find(f => f.id === S.floor);
+  const sel = S.sel;
+  if (sel?.type === "node") {
+    const n = S.map.nodes.find(n => n.id === sel.id); if (!n) { S.sel = null; return renderProps(); }
+    P.innerHTML = "<h2>Point</h2>";
+    P.append(selectField("Type", n.type, [["passage", "Corridor point"], ["room", "Room"], ["toilet", "Toilet"], ["entrance", "Entrance"], ["stairs", "Stairs"], ["lift", "Lift"], ["place", "Other place"]], v => { n.type = v; changed(); }));
+    if (n.type !== "passage") {
+      P.append(field("Number", n.ref, v => { n.ref = v.trim() || null; changed(); }));
+      P.append(field("Name", n.name, v => { n.name = v.trim() || null; changed(); }));
+      P.append(field("Other names for search", n.alias, v => { n.alias = v.trim() || null; changed(); }));
+    }
+    const links = S.map.edges.filter(e => e.a === n.id || e.b === n.id).map(e => S.map.nodes.find(m => m.id === (e.a === n.id ? e.b : e.a))).filter(m => m && m.floor !== n.floor);
+    if (links.length) { const p = document.createElement("p"); p.className = "muted"; p.textContent = "Linked to: " + links.map(m => floorLabel(m.floor)).join(", "); P.append(p); }
+    const row = document.createElement("div"); row.className = "row";
+    row.innerHTML = '<button class="danger">Delete point</button>';
+    row.querySelector("button").onclick = removeSelected; P.append(row);
+    return;
+  }
+  if (sel?.type === "edge") {
+    const e = S.map.edges.find(e => e.id === sel.id); if (!e) { S.sel = null; return renderProps(); }
+    const idx = index(S.map);
+    P.innerHTML = `<h2>Link</h2><p class="muted">${esc(describe(e.a))} ↔ ${esc(describe(e.b))}</p>`;
+    P.append(selectField("Kind", e.kind || "walk", [["walk", "Walkway"], ["stairs", "Stairs"], ["lift", "Lift"], ["bridge", "Bridge / passage between blocks"], ["steps", "Walkway with steps"]], v => { if (v === "walk") delete e.kind; else e.kind = v; changed(); }));
+    P.append(field(`Length in metres (blank = from map: ${edgeLength({ ...e, len: null }, idx.node, idx.floor).toFixed(1)} m)`, e.len, v => { const x = parseFloat(v); if (x >= 0) e.len = x; else delete e.len; changed(); }, "number"));
+    const c = document.createElement("label"); c.className = "row"; c.innerHTML = `<input type="checkbox" ${e.closed ? "checked" : ""}> Closed (no routing through here)`;
+    c.querySelector("input").onchange = ev => { if (ev.target.checked) e.closed = true; else delete e.closed; changed(); };
+    P.append(c);
+    const row = document.createElement("div"); row.className = "row"; row.innerHTML = '<button class="danger">Delete link</button>';
+    row.querySelector("button").onclick = removeSelected; P.append(row);
+    return;
+  }
+  if (sel?.type === "building") {
+    const b = S.map.buildings.find(b => b.id === sel.id);
+    P.innerHTML = "<h2>Building</h2>";
+    P.append(field("Name", b.name, v => { b.name = v.trim() || b.name; changed(); }));
+    const row = document.createElement("div"); row.className = "row";
+    row.innerHTML = '<button id="relink">Re-link stairs between floors</button><button class="danger" id="delB">Delete building</button>';
+    row.querySelector("#relink").onclick = () => { const n = autoLink(b.id); toast(`${n} stairs/lift links added`); changed(); };
+    row.querySelector("#delB").onclick = () => {
+      if (!confirm(`Delete ${b.name} and all its floors?`)) return;
+      const fl = new Set(S.map.floors.filter(f => f.building === b.id).map(f => f.id));
+      S.map.floors = S.map.floors.filter(f => !fl.has(f.id));
+      const dead = new Set(S.map.nodes.filter(n => fl.has(n.floor)).map(n => n.id));
+      S.map.nodes = S.map.nodes.filter(n => !dead.has(n.id));
+      S.map.edges = S.map.edges.filter(e => !dead.has(e.a) && !dead.has(e.b));
+      S.map.buildings = S.map.buildings.filter(x => x !== b);
+      S.map.issues = (S.map.issues || []).filter(i => !fl.has(i.floor));
+      for (const id of fl) store.del("images", id);
+      S.sel = null; showFloor(S.map.floors[0]?.id, true); changed();
+    };
+    P.append(row);
+    return;
+  }
+  if (f) {
+    P.innerHTML = "<h2>Floor</h2>";
+    P.append(field("Name", f.name, v => { f.name = v.trim() || f.name; changed(); renderSide(); }));
+    P.append(field("Level (0 = ground, 1 = first…)", f.level, v => { f.level = parseInt(v) || 0; changed(); renderSide(); }, "number"));
+    const p = document.createElement("p"); p.className = "muted";
+    p.textContent = f.mpp ? `Scale: ${(f.mpp * 100).toFixed(2)} cm per pixel (${f.est ? "estimated, " : ""}${f.scaleSource || ""}). Floor is about ${(f.w * f.mpp).toFixed(0)} × ${(f.h * f.mpp).toFixed(0)} m.` : "Scale not set.";
+    P.append(p);
+    const row = document.createElement("div"); row.className = "row";
+    row.innerHTML = '<button id="measure">Set scale by measuring</button><button class="danger" id="delF">Delete floor</button>';
+    row.querySelector("#measure").onclick = () => setTool("scale");
+    row.querySelector("#delF").onclick = () => {
+      if (!confirm(`Delete ${f.name}?`)) return;
+      const dead = new Set(S.map.nodes.filter(n => n.floor === f.id).map(n => n.id));
+      S.map.nodes = S.map.nodes.filter(n => !dead.has(n.id)); S.map.edges = S.map.edges.filter(e => !dead.has(e.a) && !dead.has(e.b));
+      S.map.floors = S.map.floors.filter(x => x !== f); S.map.issues = (S.map.issues || []).filter(i => i.floor !== f.id);
+      store.del("images", f.id); showFloor(S.map.floors[0]?.id, true); changed();
+    };
+    P.append(row);
+    const s = document.createElement("p"); s.className = "muted";
+    const here = S.map.nodes.filter(n => n.floor === f.id);
+    s.textContent = `${here.filter(n => n.type === "room").length} rooms, ${here.filter(n => n.type === "stairs").length} stairs, ${here.length} points.`;
+    P.append(s);
+  }
+}
+function floorLabel(fid) { const f = S.map.floors.find(f => f.id === fid); const b = f && S.map.buildings.find(b => b.id === f.building); return f ? `${b?.name || ""} ${f.name}` : "?"; }
+function describe(nid) { const n = S.map.nodes.find(n => n.id === nid); return n ? `${n.type === "passage" ? "corridor" : nodeLabel(n)} (${floorLabel(n.floor)})` : "?"; }
+
+// ---------- PDF import ----------
+let worker, workerReady, jobs = new Map();
+function runWorker(file) {
+  if (!worker) {
+    worker = new Worker(new URL("../worker/draft-worker.js", import.meta.url), { type: "module" });
+    workerReady = new Promise((ok, fail) => {
+      worker.onerror = e => { fail(new Error(e.message || "PDF reader failed to load")); for (const j of jobs.values()) j.rej(new Error(e.message || "PDF reader failed")); jobs.clear(); worker = null; };
+      worker.onmessage = ev => {
+        if (ev.data.ready) return ok();
+        const j = jobs.get(ev.data.id); if (!j) return;
+        if (ev.data.progress) return j.progress(ev.data.progress);
+        jobs.delete(ev.data.id); ev.data.error ? j.rej(new Error(ev.data.error)) : j.res(ev.data.floors);
+      };
+    });
+  }
+  $("#saved").textContent = `Loading the PDF reader…`;
+  return new Promise(async (res, rej) => {
+    try { await workerReady; } catch (err) { return rej(err); }
+    const id = uid(); const bytes = await file.arrayBuffer();
+    jobs.set(id, { res, rej, progress: ([i, n]) => { $("#saved").textContent = `Reading ${file.name}: page ${i + 1} of ${n}…`; } });
+    worker.postMessage({ id, bytes, name: file.name }, [bytes]);
+  });
+}
+$("#addPdf").onclick = () => $("#pdfInput").click();
+$("#pdfInput").onchange = async ev => {
+  const files = [...ev.target.files]; ev.target.value = "";
+  if (!files.length) return;
+  const found = [];
+  for (const file of files) {
+    try { const fl = await runWorker(file); for (const f of fl) found.push({ ...f, file: file.name }); }
+    catch (err) { toast(`Could not read ${file.name}: ${err.message}`, 5000); }
+  }
+  $("#saved").textContent = "";
+  if (!found.length) { toast("No floors found in those PDFs. They may be scanned images, which aren't supported yet.", 5000); return; }
+  importDialog(found);
+};
+
+function importDialog(found) {
+  const dlg = $("#importDlg");
+  const bOpts = S.map.buildings.map(b => `<option value="${b.id}">${esc(b.name)}</option>`).join("");
+  const rows = found.map((f, i) => {
+    const url = URL.createObjectURL(new Blob([f.image], { type: "image/png" }));
+    const bname = f.file.replace(/\.pdf$/i, "");
+    return `<tr><td><input type="checkbox" checked data-i="${i}" class="use"></td><td><img src="${url}" alt=""></td>
+      <td><select class="bsel">${bOpts}<option value="new:${esc(bname)}" selected>New building: ${esc(bname)}</option></select></td>
+      <td><input class="fname" value="${esc(f.title?.name || "Floor " + (i + 1))}" size="12"></td>
+      <td><input class="flevel" type="number" value="${f.title?.level ?? i}" style="width:60px"></td>
+      <td class="muted">${f.nodes.filter(n => n.type === "room").length} rooms, ${f.issues.length} problems</td></tr>`;
+  }).join("");
+  dlg.innerHTML = `<h2>Floors found</h2><p class="muted">Untick anything that isn't a floor (title blocks, key plans). Floors with the same building name are joined by their stairs.</p>
+    <table><tr><td></td><td></td><td>Building</td><td>Floor name</td><td>Level</td><td></td></tr>${rows}</table>
+    <div class="row" style="justify-content:flex-end"><button id="cancelImp">Cancel</button><button id="doImp" class="primary">Add to map</button></div>`;
+  dlg.showModal();
+  $("#cancelImp").onclick = () => dlg.close();
+  $("#doImp").onclick = async () => {
+    const trs = [...dlg.querySelectorAll("tr")].slice(1);
+    const newB = new Map(), touched = new Set();
+    for (const [i, tr] of trs.entries()) {
+      if (!tr.querySelector(".use").checked) continue;
+      const f = found[i];
+      let bid = tr.querySelector(".bsel").value;
+      if (bid.startsWith("new:")) {
+        const name = bid.slice(4);
+        if (!newB.has(name)) { const b = { id: uid("b_"), name }; S.map.buildings.push(b); newB.set(name, b.id); }
+        bid = newB.get(name);
+      }
+      touched.add(bid);
+      const fid = uid("f_");
+      const sc = pickScale(f.scaleHints);
+      S.map.floors.push({ id: fid, building: bid, name: tr.querySelector(".fname").value.trim(), level: parseInt(tr.querySelector(".flevel").value) || 0, w: f.w, h: f.h, mpp: sc.mpp, est: sc.est, scaleSource: sc.source, source: { file: f.file, page: f.source.page } });
+      await store.put("images", fid, new Blob([f.image], { type: "image/png" }));
+      const ids = f.nodes.map(() => uid("n_"));
+      for (const n of f.nodes) { const { id, area, ...rest } = n; S.map.nodes.push({ ...rest, id: ids[id], floor: fid }); }
+      for (const e of f.edges) S.map.edges.push({ id: uid("e_"), a: ids[e.a], b: ids[e.b] });
+      S.map.issues ||= [];
+      for (const s of f.issues) S.map.issues.push({ id: uid("i_"), floor: fid, kind: s.kind, msg: s.msg, x: s.x, y: s.y });
+    }
+    let links = 0;
+    for (const bid of touched) links += autoLink(bid);
+    dlg.close();
+    toast(`Added. ${links} stairs/lift links made between floors.`);
+    const first = S.map.floors.find(f => touched.has(f.building));
+    await showFloor(first?.id, true); changed();
+  };
+}
+
+// Link stairs/lifts of consecutive levels in a building where they aren't linked yet.
+function autoLink(bid) {
+  const floors = S.map.floors.filter(f => f.building === bid).sort((a, b) => a.level - b.level);
+  let n = 0;
+  for (let i = 0; i + 1 < floors.length; i++) {
+    const A = floors[i], B = floors[i + 1];
+    if (B.level === A.level) continue;
+    const already = S.map.edges.some(e => { const a = S.map.nodes.find(x => x.id === e.a), b = S.map.nodes.find(x => x.id === e.b); return a && b && ((a.floor === A.id && b.floor === B.id) || (a.floor === B.id && b.floor === A.id)); });
+    if (already) continue;
+    const pairs = matchVertical({ nodes: S.map.nodes.filter(x => x.floor === A.id) }, { nodes: S.map.nodes.filter(x => x.floor === B.id) }, 40);
+    for (const p of pairs) if (addEdge(p.a, p.b, { kind: p.kind })) n++;
+  }
+  return n;
+}
+
+// ---------- header ----------
+$("#campusName").onchange = async e => { S.map.name = e.target.value.trim(); await store.put("projects", S.map.id, S.map); listProjects(); };
+$("#projects").onchange = e => openProject(e.target.value);
+$("#newProject").onclick = () => openProject(null);
+$("#exportJson").onclick = async () => {
+  const out = JSON.parse(JSON.stringify(S.map));
+  for (const f of out.floors) { const blob = await store.get("images", f.id); if (blob) f.image = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(blob); }); }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(out)], { type: "application/json" }));
+  a.download = (S.map.name || "campus").replace(/[^\w-]+/g, "_") + ".campnav.json"; a.click();
+};
+$("#importJson").onclick = () => $("#jsonInput").click();
+$("#jsonInput").onchange = async ev => {
+  const file = ev.target.files[0]; ev.target.value = ""; if (!file) return;
+  try {
+    const m = JSON.parse(await file.text());
+    if (m.format !== "campnav-map/1") throw new Error("Not a Campnav map file");
+    m.id = uid();
+    for (const f of m.floors) { if (typeof f.image === "string" && f.image.startsWith("data:")) { await store.put("images", f.id, await (await fetch(f.image)).blob()); } delete f.image; }
+    await store.put("projects", m.id, m); await openProject(m.id);
+  } catch (err) { toast("Import failed: " + err.message, 5000); }
+};
+$("#preview").onclick = async () => { await store.put("projects", S.map.id, S.map); window.open(`index.html?local=${encodeURIComponent(S.map.id)}`, "_blank"); };
+
+renderTools();
+openProject(localStorage.getItem("studio.last"));

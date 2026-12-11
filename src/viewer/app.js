@@ -1,0 +1,253 @@
+import { MapView, el } from "../ui/mapview.js";
+import { index, route, search, nodeLabel } from "../core/map.js";
+import { routeLine, directions, transitionText } from "../core/directions.js";
+import { loadMap } from "./load.js";
+import { Live } from "./live.js";
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const S = { map: null, idx: null, floor: null, from: null, to: null, r: null, v: null, dirs: null, live: null, follow: true, picking: null, logRows: [] };
+const view = new MapView($("#mapwrap"));
+const stride = () => parseFloat(localStorage.getItem("stride")) || 0.7;
+const steps = m => Math.max(1, Math.round(m / stride()));
+const unit = m => `${steps(m)} steps`;
+function toast(msg, ms = 2500) { const t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), ms); }
+const floorOf = id => S.idx.floor.get(id);
+const bOf = f => S.map.buildings.find(b => b.id === f?.building);
+const where = n => { const f = floorOf(n.floor); return `${bOf(f)?.name || ""}, ${f?.name || ""}`; };
+
+async function init() {
+  let m;
+  try { m = await loadMap(); } catch (err) { return empty(err.message); }
+  if (!m) return empty("No campus map is open. Open one from Campnav Studio with “Open in viewer”, or from a shared link.");
+  S.map = m; S.idx = index(m);
+  document.title = `${m.name || "Campus"} · Campnav`;
+  const q = new URLSearchParams(location.search);
+  S.from = q.get("from") && S.idx.node.get(q.get("from")) ? q.get("from") : null;
+  S.to = q.get("to") && S.idx.node.get(q.get("to")) ? q.get("to") : null;
+  const first = S.map.floors.slice().sort((a, b) => Math.abs(a.level) - Math.abs(b.level))[0];
+  await showFloor(first?.id, true);
+  update();
+}
+function empty(msg) { const e = $("#empty"); e.hidden = false; e.innerHTML = `<div><h2>Campnav</h2><p class="muted">${esc(msg)}</p></div>`; }
+
+// ---------- floors ----------
+async function showFloor(fid, fit) {
+  if (!fid) return;
+  const f = floorOf(fid);
+  if (S.floor !== fid) { S.floor = fid; view.setImage(f.url, f.w, f.h); if (fit) view.fit(); }
+  renderFloors(); draw();
+}
+function renderFloors() {
+  const box = $("#floors"); box.innerHTML = "";
+  const cur = floorOf(S.floor);
+  const routeFloors = new Set(S.v?.map(x => x.floor) || []);
+  for (const b of S.map.buildings) {
+    const fl = S.map.floors.filter(f => f.building === b.id).sort((a, c) => c.level - a.level);
+    if (!fl.length) continue;
+    const isCur = cur?.building === b.id;
+    const h = document.createElement("div"); h.className = "bname"; h.textContent = b.name; box.appendChild(h);
+    if (!isCur) { const btn = document.createElement("button"); btn.textContent = "Show"; btn.onclick = () => showFloor((fl.find(f => routeFloors.has(f.id)) || fl.find(f => f.level === 0) || fl[fl.length - 1]).id, true); box.appendChild(btn); continue; }
+    for (const f of fl) {
+      const btn = document.createElement("button");
+      btn.textContent = f.name.replace(/ floor$/i, "") + (routeFloors.has(f.id) ? " •" : "");
+      btn.className = f.id === S.floor ? "on" : "";
+      btn.onclick = () => { S.follow = false; showFloor(f.id, true); };
+      box.appendChild(btn);
+    }
+  }
+}
+
+// ---------- route ----------
+function update() {
+  setField("#fromBtn", S.from); setField("#toBtn", S.to);
+  const p = new URLSearchParams(location.search);
+  S.from ? p.set("from", S.from) : p.delete("from"); S.to ? p.set("to", S.to) : p.delete("to");
+  history.replaceState(null, "", "?" + p.toString());
+  S.r = null; S.v = null; S.dirs = null;
+  if (S.from && S.to && S.from !== S.to) {
+    S.r = route(S.map, S.from, S.to, {}, S.idx);
+    if (S.r) {
+      S.v = routeLine(S.map, S.r, S.idx);
+      S.dirs = directions(S.map, S.idx, S.v, { unit });
+      for (const d of S.dirs) if (d.kind) S.v[d.at].event = d.kind;
+      const start = S.v[0];
+      if (start.floor !== S.floor) showFloor(start.floor, true);
+    }
+  }
+  renderSheet(); renderFloors(); draw();
+}
+function setField(sel, id) {
+  const n = id && S.idx.node.get(id);
+  $(sel + " .v").textContent = n ? `${nodeLabel(n)} · ${where(n)}` : sel === "#fromBtn" ? "Choose start" : "Choose destination";
+}
+function renderSheet() {
+  const sh = $("#sheet");
+  if (!S.from || !S.to) { sh.hidden = true; return; }
+  sh.hidden = false;
+  if (!S.r) { sh.innerHTML = `<p><b>No walkable route between these two places yet.</b></p><p class="muted">The map may be missing a link. Tell the campus admin.</p><button id="clear">Clear</button>`; $("#clear").onclick = clear; return; }
+  const total = S.r.length;
+  const est = S.v.some(x => floorOf(x.floor)?.est);
+  sh.innerHTML = `<h3>About ${steps(total)} steps</h3><div class="muted">${Math.round(total)} m${est ? " · approximate, distances not measured on foot yet" : ""}</div>
+    <div class="row"><button class="primary" id="go">Start walking</button><button id="clear">Clear</button><button id="dirsBtn">Directions</button></div>
+    <ol id="dirs" hidden>${S.dirs.map((d, i) => `<li data-i="${i}">${esc(d.text)} <small>${esc(floorOf(d.floor)?.name || "")}</small></li>`).join("")}</ol>`;
+  $("#go").onclick = startLive; $("#clear").onclick = clear;
+  $("#dirsBtn").onclick = () => { $("#dirs").hidden = !$("#dirs").hidden; };
+  for (const li of sh.querySelectorAll("li")) li.onclick = () => { const d = S.dirs[+li.dataset.i]; const x = S.v[d.at]; showFloor(d.floor); view.centerOn(x.x, x.y, Math.max(view.t.k, 0.8)); };
+}
+function clear() { stopLive(); S.from = S.to = null; update(); }
+
+function draw() {
+  const L = view.layers;
+  L.route.innerHTML = ""; L.top.innerHTML = ""; L.overlay.innerHTML = "";
+  if (!S.v) return;
+  const done = S.live ? S.live.s : -1;
+  // Runs of the route on this floor.
+  let run = [];
+  const flush = () => {
+    if (run.length > 1) {
+      const pts = run.map(x => `${x.x},${x.y}`).join(" ");
+      el("polyline", { points: pts, class: "r-casing" }, L.route);
+      el("polyline", { points: pts, class: "r-line" }, L.route);
+      if (done > 0) {
+        const dpts = []; for (let i = 0; i < run.length; i++) { const a = run[i]; if (a.d <= done) dpts.push(`${a.x},${a.y}`); else { const b = run[i - 1]; if (b) { const t = (done - b.d) / (a.d - b.d || 1); dpts.push(`${b.x + t * (a.x - b.x)},${b.y + t * (a.y - b.y)}`); } break; } }
+        if (dpts.length > 1) el("polyline", { points: dpts.join(" "), class: "r-done" }, L.route);
+      }
+    }
+    run = [];
+  };
+  for (const x of S.v) { if (x.floor !== S.floor) flush(); else run.push(x); }
+  flush();
+  // Floor-change markers.
+  for (let i = 0; i + 1 < S.v.length; i++) {
+    const a = S.v[i], b = S.v[i + 1];
+    if (a.floor === b.floor) continue;
+    for (const [p, q, txt] of [[a, b, transitionText(S.map, S.idx, a, b, b.edge)], [b, a, `From ${floorOf(a.floor).name.toLowerCase()}`]]) {
+      if (p.floor !== S.floor) continue;
+      const g = el("g", { class: "mk" }, L.top);
+      el("circle", { cx: p.x, cy: p.y, r: 9, fill: "#6d28d9", class: "pin" }, g).style.r = "calc(9px / var(--k))";
+      const t = el("text", { x: p.x, y: p.y, dy: "-1.1em", "text-anchor": "middle" }, g); t.textContent = txt;
+      g.style.cursor = "pointer"; g.addEventListener("click", () => showFloor(q.floor, true));
+    }
+  }
+  const s = S.v[0], e = S.v[S.v.length - 1];
+  if (s.floor === S.floor) el("circle", { cx: s.x, cy: s.y, r: 8, fill: "#12805c", class: "pin" }, L.top).style.r = "calc(8px / var(--k))";
+  if (e.floor === S.floor) el("circle", { cx: e.x, cy: e.y, r: 8, fill: "#d92d20", class: "pin" }, L.top).style.r = "calc(8px / var(--k))";
+  if (S.live) {
+    const p = S.live.pos();
+    if (p.floor === S.floor) {
+      const g = el("g", { transform: `translate(${p.x} ${p.y})` }, L.top);
+      const sc = 1 / view.t.k;
+      const head = S.live.heading != null && S.live.expected(p) != null ? (p.bearing + S.live.facing()) : p.bearing;
+      el("path", { d: "M0,-14 L9,10 L0,5 L-9,10 Z", class: "me", transform: `scale(${sc}) rotate(${head})` }, g);
+    }
+  }
+}
+
+// ---------- search ----------
+function openSearch(which) {
+  S.picking = which;
+  $("#search").hidden = false; $("#q").value = ""; $("#results").innerHTML = "";
+  const chips = $("#chips"); chips.innerHTML = "";
+  if (which === "to" && S.from) { const b = document.createElement("button"); b.textContent = "Nearest toilet"; b.onclick = nearestToilet; chips.appendChild(b); }
+  setTimeout(() => $("#q").focus(), 50);
+  showResults("");
+}
+function showResults(q) {
+  const list = q ? search(S.map, q, S.idx) : S.map.nodes.filter(n => n.type === "entrance");
+  const box = $("#results"); box.innerHTML = "";
+  if (!list.length && q) box.innerHTML = '<div class="muted">Nothing found.</div>';
+  for (const n of list.slice(0, 100)) {
+    const d = document.createElement("div");
+    d.innerHTML = `${esc(nodeLabel(n))}<small>${esc(where(n))}</small>`;
+    d.onclick = () => pick(n.id);
+    box.appendChild(d);
+  }
+}
+function pick(id) { S[S.picking] = id; $("#search").hidden = true; stopLive(); update(); }
+function nearestToilet() {
+  let best = null;
+  for (const n of S.map.nodes) { if (n.type !== "toilet") continue; const r = route(S.map, S.from, n.id, {}, S.idx); if (r && (!best || r.length < best.len)) best = { id: n.id, len: r.length }; }
+  if (!best) return toast("No toilet reachable from here.");
+  pick(best.id);
+}
+$("#fromBtn").onclick = () => openSearch("from");
+$("#toBtn").onclick = () => openSearch("to");
+$("#searchBack").onclick = () => { $("#search").hidden = true; };
+$("#q").oninput = e => showResults(e.target.value);
+$("#swap").onclick = () => { [S.from, S.to] = [S.to, S.from]; stopLive(); update(); };
+
+// ---------- live mode ----------
+async function startLive() {
+  if (!S.v) return;
+  const L = new Live({
+    v: S.v, stride: stride(),
+    floorUp: fid => floorOf(fid)?.up ?? null,
+    onUpdate: p => liveUpdate(p),
+    onHold: i => liveHold(i),
+    log: ev => S.logRows.push([Math.round(performance.now()), ev]),
+  });
+  S.live = L; S.follow = true; S.logRows = [];
+  await L.start();
+  $("#sheet").hidden = true; $("#top").hidden = true; $("#banner").hidden = false;
+  renderLiveBar(); liveUpdate(L.pos());
+  view.onPan = () => { if (S.live) { S.follow = false; $("#recenter").hidden = false; } };
+}
+function stopLive() {
+  if (!S.live) return;
+  S.live.stop(); S.live = null; view.t.rot = 0; view.apply(); view.onPan = null;
+  $("#banner").hidden = true; $("#liveBar").hidden = true; $("#top").hidden = false; $("#recenter").hidden = true; $("#tools").hidden = true;
+  renderSheet(); draw();
+}
+$("#recenter").onclick = () => { S.follow = true; $("#recenter").hidden = true; if (S.live) liveUpdate(S.live.pos()); };
+function liveUpdate(p) {
+  const L = S.live; if (!L) return;
+  if (p.floor !== S.floor) { S.follow = true; $("#recenter").hidden = true; showFloor(p.floor); }
+  if (S.follow) {
+    if (localStorage.getItem("turnMap") !== "0") view.t.rot = -p.bearing;
+    const f = floorOf(p.floor), want = Math.min(Math.max($("#mapwrap").clientWidth / (25 / (f.mpp || 0.05)), 0.3), 6);
+    view.centerOn(p.x, p.y, S._k ?? want); S._k = view.t.k;
+  }
+  const left = S.v[S.v.length - 1].d - L.s;
+  const next = S.dirs.find(d => d.d > L.s + 0.5);
+  const face = L.facing();
+  let big = next ? next.text.replace(/^Walk [^,]+, then (.)/, (m, c) => c.toUpperCase()) : "You have arrived";
+  let small = next ? `In ${unit(next.d - L.s)}` : "";
+  if (L.hold >= 0) { big = transitionText(S.map, S.idx, S.v[L.hold], S.v[L.hold + 1], S.v[L.hold + 1].edge); small = "Tap the button when you get there"; }
+  else if (face != null && Math.abs(face) > 120 && L.steps > 3) { big = "Turn around"; small = "You are facing away from the route"; }
+  if (left < 0.5) { big = `You have arrived at ${nodeLabel(S.v[S.v.length - 1].node)}`; small = ""; }
+  $("#banner").innerHTML = `<div class="big">${esc(big)}</div><div>${esc(small)}${small ? " · " : ""}${unit(Math.max(0, left))} left</div>`;
+  renderLiveBar(); draw();
+}
+function liveHold() { renderLiveBar(); try { navigator.vibrate?.([100, 60, 100]); } catch {} }
+function renderLiveBar() {
+  const L = S.live, bar = $("#liveBar"); if (!L) return;
+  bar.hidden = false;
+  if (L.hold >= 0) {
+    const f = floorOf(S.v[L.hold + 1].floor);
+    bar.innerHTML = `<button id="floorBtn" class="primary">I'm on the ${esc(f.name.toLowerCase())}</button>`;
+    $("#floorBtn").onclick = () => L.confirmFloor();
+    return;
+  }
+  bar.innerHTML = `<button id="stop">Stop</button><span class="grow muted">${L.steps} steps counted</span><button id="whereBtn">Where am I?</button><button id="toolsBtn" aria-label="Sensor tools">⚙</button>`;
+  $("#stop").onclick = stopLive;
+  $("#whereBtn").onclick = () => { stopLive(); openSearch("from"); };
+  $("#toolsBtn").onclick = () => { const t = $("#tools"); t.hidden = !t.hidden; renderTools(); };
+}
+function renderTools() {
+  const t = $("#tools"), L = S.live; if (!L || t.hidden) return;
+  t.innerHTML = `<div class="row"><b>Sensor tools</b><span class="grow"></span><button id="closeTools">Close</button></div>
+    <div class="muted">Heading ${L.heading == null ? "none" : Math.round(L.heading) + "°"} · direction ${L.offset != null || floorOf(L.pos().floor)?.up != null ? "known" : "learning"}</div>
+    <label class="row">Step sensitivity <input id="sens" type="range" min="0.4" max="3" step="0.1" value="${L.sens}"> <span id="sensV">${L.sens}</span></label>
+    <label class="row">Step length (m) <input id="stride" type="number" step="0.01" min="0.3" max="1.2" value="${stride()}" style="width:80px"></label>
+    <div class="row"><button id="addStep">Add a step</button><button id="turnMap">Turn map: ${localStorage.getItem("turnMap") === "0" ? "off" : "on"}</button><button id="dlLog">Download log</button></div>`;
+  $("#closeTools").onclick = () => { t.hidden = true; };
+  $("#sens").oninput = e => { L.sens = +e.target.value; $("#sensV").textContent = L.sens; localStorage.setItem("stepSens", L.sens); };
+  $("#stride").onchange = e => { const v = parseFloat(e.target.value); if (v > 0.2 && v < 1.5) { localStorage.setItem("stride", v); L.stride = v; } };
+  $("#addStep").onclick = () => L.step();
+  $("#turnMap").onclick = () => { localStorage.setItem("turnMap", localStorage.getItem("turnMap") === "0" ? "1" : "0"); if (localStorage.getItem("turnMap") === "0") { view.t.rot = 0; view.apply(); } renderTools(); };
+  $("#dlLog").onclick = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["t_ms,event\n" + S.logRows.map(r => r.join(",")).join("\n")], { type: "text/csv" })); a.download = "livelog.csv"; a.click(); };
+}
+document.addEventListener("keydown", e => { if (e.code === "Space" && S.live && !e.target.matches("input")) { e.preventDefault(); S.live.step(); } });
+
+init();

@@ -1,0 +1,15 @@
+:root { --bg: #f6f7f9; --fg: #17202a; --mut: #5d6b79; --line: #d9dee4; --acc: #1f5eff; --red: #d92d20; --ok: #12805c; --warn: #b54708; --card: #fff; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--fg); }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); }
+button, select, input { font: inherit; }
+button { border: 1px solid var(--line); background: var(--card); border-radius: 8px; padding: 6px 10px; cursor: pointer; color: var(--fg); }
+button.primary { background: var(--acc); border-color: var(--acc); color: #fff; }
+button.danger { color: var(--red); }
+button.on { background: #e8efff; border-color: var(--acc); color: var(--acc); }
+button:disabled { opacity: .5; cursor: default; }
+input, select { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; background: #fff; min-width: 0; }
+.mapview { width: 100%; height: 100%; display: block; touch-action: none; user-select: none; background: #eceff3; }
+.mapview image { image-rendering: auto; }
+.muted { color: var(--mut); }
+.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #17202a; color: #fff; padding: 10px 14px; border-radius: 10px; z-index: 99; max-width: 90vw; }
+[hidden] { display: none !important; }

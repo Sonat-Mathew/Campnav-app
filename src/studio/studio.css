@@ -1,0 +1,43 @@
+body.studio { display: grid; grid-template: "head head head" auto "side stage props" 1fr / 270px 1fr 280px; height: 100vh; }
+header { grid-area: head; display: flex; gap: 8px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--line); background: #fff; flex-wrap: wrap; }
+header h1 { font-size: 16px; margin: 0 8px 0 0; }
+header input { width: 220px; }
+#side, #props { overflow: auto; background: #fff; padding: 10px; }
+#side { grid-area: side; border-right: 1px solid var(--line); }
+#props { grid-area: props; border-left: 1px solid var(--line); }
+#stage { grid-area: stage; position: relative; display: flex; flex-direction: column; min-width: 0; }
+#tools { display: flex; gap: 4px; padding: 6px; flex-wrap: wrap; background: #fff; border-bottom: 1px solid var(--line); }
+#host { flex: 1; min-height: 0; position: relative; }
+#hint { position: absolute; left: 8px; bottom: 8px; background: rgba(255,255,255,.92); padding: 6px 10px; border-radius: 8px; font-size: 13px; pointer-events: none; }
+h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--mut); margin: 14px 0 6px; }
+.bld { margin-bottom: 10px; }
+.bld-name { font-weight: 600; display: flex; justify-content: space-between; align-items: center; }
+.floor { display: block; width: 100%; text-align: left; margin: 3px 0; border-radius: 6px; }
+.issue { font-size: 13px; padding: 6px; border-radius: 6px; cursor: pointer; border: 1px solid transparent; }
+.issue:hover { border-color: var(--line); }
+.issue b { color: var(--warn); font-weight: 600; }
+label.f { display: block; font-size: 13px; color: var(--mut); margin: 8px 0 3px; }
+label.f + input, label.f + select { width: 100%; }
+.row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 6px 0; }
+dialog { border: 0; border-radius: 12px; padding: 16px; max-width: 900px; width: 95vw; }
+dialog table { width: 100%; border-collapse: collapse; }
+dialog td { padding: 4px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+dialog img { max-width: 160px; max-height: 70px; border: 1px solid var(--line); }
+.layer-edges line { stroke: #e0301e; stroke-width: calc(3px / var(--k)); stroke-linecap: round; }
+.layer-edges line.x { stroke: #7a4cff; stroke-dasharray: calc(6px / var(--k)); }
+.layer-edges line.closed { stroke: #888; stroke-dasharray: calc(3px / var(--k)); }
+.layer-edges line.sel { stroke: var(--acc); stroke-width: calc(6px / var(--k)); }
+.layer-edges line.hit { stroke: transparent; stroke-width: calc(14px / var(--k)); }
+.layer-nodes circle { stroke: #fff; stroke-width: calc(1.5px / var(--k)); }
+.layer-nodes .passage { fill: #e0301e; }
+.layer-nodes .room { fill: #12805c; } .layer-nodes .toilet { fill: #8e3bd9; } .layer-nodes .stairs { fill: #f08c00; } .layer-nodes .lift { fill: #222; } .layer-nodes .entrance { fill: #1f5eff; } .layer-nodes .place { fill: #0b7285; }
+.layer-nodes circle.sel { stroke: var(--acc); stroke-width: calc(4px / var(--k)); }
+.layer-nodes circle.linked { stroke: #7a4cff; stroke-width: calc(3px / var(--k)); }
+.layer-nodes text { font-size: calc(12px / var(--k)); fill: #0a3d2c; paint-order: stroke; stroke: #fff; stroke-width: calc(3px / var(--k)); pointer-events: none; }
+.layer-overlay rect { fill: none; stroke: #e6007e; stroke-width: calc(2px / var(--k)); }
+.layer-overlay line { stroke: var(--acc); stroke-width: calc(2px / var(--k)); stroke-dasharray: calc(4px / var(--k)); }
+@media (max-width: 900px) {
+  body.studio { grid-template: "head" auto "stage" 1fr "side" 34vh / 1fr; }
+  #props { position: fixed; right: 0; bottom: 0; width: 100%; max-height: 45vh; border-top: 1px solid var(--line); display: none; z-index: 5; }
+  #props.open { display: block; }
+}

@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Campnav Studio</title>
+<link rel="stylesheet" href="src/ui/style.css">
+<link rel="stylesheet" href="src/studio/studio.css">
+</head>
+<body class="studio">
+<header>
+  <h1>Campnav Studio</h1>
+  <input id="campusName" placeholder="Campus name" aria-label="Campus name">
+  <select id="projects" aria-label="Open project"></select>
+  <button id="newProject">New</button>
+  <button id="importJson">Import</button>
+  <button id="exportJson">Export</button>
+  <button id="preview" class="primary">Open in viewer</button>
+  <span id="saved" class="muted"></span>
+</header>
+<aside id="side">
+  <h2>Buildings</h2>
+  <div id="buildings"></div>
+  <label class="row"><button id="addPdf" class="primary">Add floor plans (PDF)</button></label>
+  <input id="pdfInput" type="file" accept="application/pdf" multiple hidden>
+  <input id="jsonInput" type="file" accept=".json,application/json" hidden>
+  <h2>Problems <span id="issueCount" class="muted"></span></h2>
+  <div id="issues"></div>
+</aside>
+<main id="stage">
+  <div id="tools"></div>
+  <div id="host"><div id="hint"></div></div>
+</main>
+<aside id="props"></aside>
+<dialog id="importDlg"></dialog>
+<script type="module" src="src/studio/app.js"></script>
+</body>
+</html>
