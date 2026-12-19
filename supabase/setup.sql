@@ -166,6 +166,9 @@ on conflict (id) do nothing;
 create policy "campus owner uploads floor images" on storage.objects for insert to authenticated
   with check (bucket_id = 'maps' and exists (select 1 from public.campuses c
     where c.id::text = (storage.foldername(objects.name))[1] and c.owner = auth.uid()));
+create policy "campus owner or super-admin lists floor images" on storage.objects for select to authenticated
+  using (bucket_id = 'maps' and (public.is_superadmin() or exists (select 1 from public.campuses c
+    where c.id::text = (storage.foldername(objects.name))[1] and c.owner = auth.uid())));
 create policy "campus owner or super-admin deletes floor images" on storage.objects for delete to authenticated
   using (bucket_id = 'maps' and (public.is_superadmin() or exists (select 1 from public.campuses c
     where c.id::text = (storage.foldername(objects.name))[1] and c.owner = auth.uid())));
@@ -174,3 +177,12 @@ revoke execute on function public.decide_admin(uuid, boolean), public.admin_requ
   public.request_admin(text), public.set_display_name(text) from public, anon;
 grant execute on function public.decide_admin(uuid, boolean), public.admin_requests(), public.publish(uuid, jsonb, text),
   public.request_admin(text), public.set_display_name(text) to authenticated;
+
+-- Table access for the API roles (newer Supabase projects don't grant it by default). The row rules above still apply.
+grant usage on schema public to anon, authenticated;
+grant select on public.campuses, public.map_versions to anon, authenticated;
+grant select on public.profiles to authenticated;
+grant insert, update, delete on public.campuses to authenticated;
+grant select, insert, update, delete on public.campus_drafts to authenticated;
+grant select, insert, delete on public.bookmarks to authenticated;
+grant execute on function public.is_admin(), public.is_superadmin() to anon, authenticated;

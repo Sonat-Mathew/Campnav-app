@@ -58,6 +58,12 @@ export async function uploadImage(campusId, floorId, blob) {
   if (error && !/exist|duplicate/i.test(error.message)) throw new Error(error.message);
   return path;
 }
+// Deletes a campus and its floor images. Its draft, versions and bookmarks go with it.
+export async function deleteCampus(id) {
+  const files = ok(await sb.storage.from(BUCKET).list(id, { limit: 1000 }));
+  if (files.length) ok(await sb.storage.from(BUCKET).remove(files.map(f => `${id}/${f.name}`)));
+  if (!ok(await sb.from("campuses").delete().eq("id", id).select("id")).length) throw new Error("Couldn't delete this campus.");
+}
 export const publish = (campus, map, note) => sb.rpc("publish", { campus, map, note }).then(ok);
 
 // ---- bookmarks (signed in: on the server; otherwise on this device) ----

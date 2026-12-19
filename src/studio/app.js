@@ -49,6 +49,7 @@ async function listProjects() {
   const extra = S.mine.filter(c => !linked.has(c.id));
   if (extra.length) { const g = document.createElement("optgroup"); g.label = "Your campuses online"; for (const c of extra) g.appendChild(new Option(c.name, "cloud:" + c.id)); sel.appendChild(g); }
   sel.value = S.map?.id || "";
+  $("#deleteCampus").hidden = !S.map?.cloud;
 }
 async function openProject(id) {
   const p = id && await store.get("projects", id);
@@ -605,6 +606,16 @@ $("#publish").onclick = async () => {
     const link = new URL(`index.html?c=${c.slug}`, location.href).href;
     $("#saved").innerHTML = `Published version ${v}: <a href="${link}" target="_blank">${esc(link)}</a>`;
   } catch (err) { toast("Publish failed: " + err.message, 6000); }
+};
+$("#deleteCampus").onclick = async () => {
+  if (!confirm(`Delete "${S.map.name}" for good? Its published map, online draft, floor images, bookmarks and the copy on this device all go.`)) return;
+  try {
+    await cloud.deleteCampus(S.map.cloud.campusId);
+    for (const f of S.map.floors) await store.del("images", f.id);
+    await store.del("projects", S.map.id);
+    await refreshMe(); await openProject(null);
+    toast("Campus deleted.");
+  } catch (err) { toast("Delete failed: " + err.message, 6000); }
 };
 
 renderTools();

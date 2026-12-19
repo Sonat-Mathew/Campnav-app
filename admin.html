@@ -34,9 +34,10 @@ async function load() {
       <td>${r.role === "admin" ? `<button data-u="${r.id}" data-a="0">Remove admin</button>` : `<button class="primary" data-u="${r.id}" data-a="1">Approve</button> <button data-u="${r.id}" data-a="0">Reject</button>`}</td></tr>`).join("") || '<tr><td colspan="4" class="muted">No requests.</td></tr>'}</table>
     <h2>Campuses</h2><table><tr><th>Campus</th><th>Published</th><th>Shown</th><th></th></tr>
     ${camps.map(c => `<tr><td><b>${esc(c.name)}</b><br><span class="muted">${esc(c.place || "")} · ${esc(c.slug)}</span></td><td>${c.published_version ? "version " + c.published_version : "not yet"}</td><td>${c.hidden ? "taken down" : "yes"}</td>
-      <td>${c.published_version ? `<a href="index.html?c=${encodeURIComponent(c.slug)}" target="_blank">Open</a> ` : ""}<button data-c="${c.id}" data-h="${c.hidden ? 0 : 1}">${c.hidden ? "Put back" : "Take down"}</button></td></tr>`).join("") || '<tr><td colspan="4" class="muted">No campuses yet.</td></tr>'}</table>`;
+      <td>${c.published_version ? `<a href="index.html?c=${encodeURIComponent(c.slug)}" target="_blank">Open</a> ` : ""}<button data-c="${c.id}" data-h="${c.hidden ? 0 : 1}">${c.hidden ? "Put back" : "Take down"}</button> <button data-d="${c.id}">Delete</button></td></tr>`).join("") || '<tr><td colspan="4" class="muted">No campuses yet.</td></tr>'}</table>`;
   for (const b of document.querySelectorAll("[data-u]")) b.onclick = async () => { await cloud.decideAdmin(b.dataset.u, b.dataset.a === "1").catch(e => alert(e.message)); load(); };
   for (const b of document.querySelectorAll("[data-c]")) b.onclick = async () => { if (b.dataset.h === "1" && !confirm("Take this map down? Nobody will see it until you put it back.")) return; await cloud.updateCampus(b.dataset.c, { hidden: b.dataset.h === "1" }).catch(e => alert(e.message)); load(); };
+  for (const b of document.querySelectorAll("[data-d]")) b.onclick = async () => { if (!confirm("Delete this campus for good, with its maps and floor images?")) return; await cloud.deleteCampus(b.dataset.d).catch(e => alert(e.message)); load(); };
 }
 cloud.onAuth(load);
 load();
