@@ -9,6 +9,7 @@
    where id = (select id from auth.users where email = 'you@example.com');
    ```
 5. Approve other admins and take maps down at `admin.html`.
+6. **Live location sharing.** SQL Editor: paste all of `sharing.sql` and run it once. It adds the `shares` table and the Realtime rules: a person's position goes only to the people they chose, or to everyone signed in on that campus. Positions are never stored.
 
 ## Who can do what
 
@@ -16,6 +17,7 @@
 |---|---|---|---|---|
 | Find and open published maps | ✓ | ✓ | ✓ | ✓ |
 | Bookmarks synced to the account | | ✓ | ✓ | ✓ |
+| Share live location, see people sharing with them | | ✓ | ✓ | ✓ |
 | Ask for admin access | | ✓ | | |
 | Create campuses, save drafts online, publish | | | own campuses | own campuses |
 | Approve admins, take any map down | | | | ✓ |

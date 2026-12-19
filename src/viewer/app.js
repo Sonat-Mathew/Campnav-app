@@ -8,6 +8,7 @@ import { toPx } from "../core/geo.js";
 import { Gps, gpsProblem } from "../ui/gps.js";
 import { phoneStepSensor } from "../ui/steps.js";
 import { WifiScanner, wifiAvailable, locate } from "../ui/wifi.js";
+import { signInDialog } from "../ui/account.js";
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -30,7 +31,7 @@ async function init() {
   document.title = `${m.name || "Campus"} · Campnav`;
   $("#campusBar").hidden = false; $("#campusName").textContent = m.name + (m.offline ? " (offline copy)" : "");
   $("#toHome").onclick = () => { location.href = location.pathname; };
-  if (m.campus) { $("#star").hidden = false; bookmarkButton($("#star"), m.campus.id); }
+  if (m.campus) { $("#star").hidden = false; bookmarkButton($("#star"), m.campus.id); initSharing(); }
   const q = new URLSearchParams(location.search);
   S.from = q.get("from") && S.idx.node.get(q.get("from")) ? q.get("from") : null;
   S.to = q.get("to") && S.idx.node.get(q.get("to")) ? q.get("to") : null;
@@ -114,6 +115,12 @@ function draw() {
   if (dot && dot.floor === S.floor) {
     el("circle", { cx: dot.x, cy: dot.y, r: dot.acc / dot.mpp, class: "gps-acc" }, L.overlay);
     el("circle", { cx: dot.x, cy: dot.y, r: 7, class: "gps-dot" }, L.overlay).style.r = "calc(7px / var(--k))";
+  }
+  for (const p of SH?.visible() || []) {
+    if (p.f !== S.floor) continue;
+    const g = el("g", { class: "peer", transform: `translate(${p.x} ${p.y})` }, L.top);
+    el("circle", { r: 7 }, g).style.r = "calc(7px / var(--k))";
+    const t = el("text", { dy: "-1em", "text-anchor": "middle" }, g); t.textContent = p.n || "Someone";
   }
   if (!S.v) return;
   const done = S.live ? S.live.s : -1;
@@ -377,6 +384,62 @@ function liveFix(fx, f) {
   const k = S.v.findIndex((x, i) => i >= L.seg() && L.needsTap(i) && !L.passed.has(i));
   if (k >= 0 && S.v[k].floor === f.id && S.v[k].d - best.s <= 15) best.s = Math.max(best.s, S.v[k].d + 0.01);
   if (best.s > L.s) L.advance(best.s - L.s); else L.setS(best.s);
+}
+
+// ---------- live location sharing (published maps, signed in) ----------
+let SH = null, shareSent = false;
+async function initSharing() {
+  $("#peopleBtn").hidden = false;
+  $("#peopleBtn").onclick = () => { $("#people").hidden = false; renderPeople(); };
+  if (!navigator.onLine) return;
+  const cloud = await import("../cloud.js");
+  const me = await cloud.me().catch(() => null);
+  if (!me) return;
+  const { Sharing } = await import("../share.js");
+  SH = new Sharing({ campusId: S.map.campus.id, me: me.user.id, name: me.profile?.display_name || "Someone", onChange: () => { draw(); if (!$("#people").hidden) renderPeople(); } });
+  try { await SH.start(); } catch (err) { SH = null; return; }
+  setInterval(() => {
+    if (!SH) return;
+    const p = SH.mode !== "off" && myPos();
+    if (p) { SH.send(p); shareSent = true; } else if (shareSent) { SH.send(null); shareSent = false; }
+    draw();
+  }, 3000);
+  addEventListener("pagehide", () => SH?.send(null));
+}
+// Where I am: the live-mode arrow, else the GPS dot on campus.
+function myPos() {
+  if (S.live) return S.live.pos();
+  const d = S.gpsShow && gpsSpot(), f = d && floorOf(d.floor), n = f && nearestPath(f, d.x, d.y);
+  return n && n.d <= 45 ? d : null;
+}
+async function renderPeople() {
+  const box = $("#people");
+  const head = `<div class="row"><button id="pBack">←</button><b class="grow">Live location</b></div>`;
+  if (!SH) {
+    box.innerHTML = head + `<p>Sign in to share where you are with friends, or with everyone on this campus, and to see people who share with you.</p><button id="pSign" class="primary">Sign in</button>`;
+    $("#pSign").onclick = async () => { await signInDialog({ title: "Sign in to share your location" }); location.reload(); };
+  } else {
+    const opt = (v, t) => `<label class="opt"><input type="radio" name="mode" value="${v}" ${SH.mode === v ? "checked" : ""}> ${t}</label>`;
+    const seen = new Map(SH.visible().map(p => [p.u, p]));
+    box.innerHTML = head + `<h3>Share my location</h3>${opt("off", "Off")}${opt("chosen", "With the people I choose")}${opt("campus", `With everyone signed in on ${esc(S.map.name)}`)}
+      <p class="muted small">Your position is sent only while Campnav is open, and is never stored. ${SH.mode === "off" ? "" : myPos() ? "Sending now." : "Nothing to send yet: start walking a route, or tap ◎ outdoors."}</p>
+      <h3>People I share with</h3>${SH.out.map(r => `<div class="person"><span>${esc(r.viewer_name)}</span><button data-o="${r.owner}" data-v="${r.viewer}">Remove</button></div>`).join("") || '<p class="muted">Nobody yet.</p>'}
+      <form id="pAdd" class="row"><input name="email" type="email" placeholder="Their account email" required class="grow"><button class="primary">Add</button></form><p id="pErr" class="muted"></p>
+      <h3>Sharing with me</h3>${SH.in.map(r => `<div class="person"><span>${esc(r.owner_name)} <small class="muted">${seen.has(r.owner) ? "on the map now" : "not sharing right now"}</small></span><button data-o="${r.owner}" data-v="${r.viewer}">Stop seeing</button></div>`).join("") || '<p class="muted">Nobody yet.</p>'}
+      ${SH.mode === "campus" || SH.visible().length ? `<p class="muted small">${SH.visible().length} people on the map now.</p>` : ""}`;
+    for (const r of box.querySelectorAll("[name=mode]")) r.onchange = () => { SH.setMode(r.value); shareSent = false; renderPeople(); };
+    const share = await import("../share.js");
+    for (const b of box.querySelectorAll("button[data-o]")) b.onclick = async () => { await share.removeShare(b.dataset.o, b.dataset.v).catch(e => toast(e.message)); await SH.restart(); };
+    $("#pAdd").onsubmit = async e => {
+      e.preventDefault();
+      try {
+        const [p] = await share.findPerson(new FormData(e.target).get("email"));
+        if (!p) { $("#pErr").textContent = "No Campnav account with that email."; return; }
+        await share.addShare(p.id); await SH.restart(); toast(`Sharing with ${p.display_name} when sharing is on "With the people I choose".`, 4000);
+      } catch (err) { $("#pErr").textContent = /duplicate/i.test(err.message) ? "You already share with them." : err.message; }
+    };
+  }
+  $("#pBack").onclick = () => { box.hidden = true; };
 }
 
 // Drop a map file (or an old Campnav site folder) on the viewer to open it.

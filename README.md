@@ -9,6 +9,7 @@ Turn a campus's floor-plan PDFs into a navigable indoor map, then publish it for
 
 - **Directory** (`index.html` with no map open): search published campuses, bookmark them, open one (`index.html?c=<link name>`). Maps opened once keep working offline.
 - **Super-admin** (`admin.html`): approve admin requests, take maps down.
+- **Live location sharing** (viewer, 👥 on a published map, signed in): share your position with people you choose (by their account email) or with everyone signed in on that campus, only while the app or site is open. Positions go over Supabase Realtime broadcast and are never stored (`supabase/sharing.sql`).
 
 PDF processing and routing run in the browser. Accounts, drafts, published versions, bookmarks and floor images live in Supabase (setup: `supabase/README.md`). Drafts are also kept on the device and can be exported as `.campnav.json`.
 

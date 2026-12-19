@@ -57,3 +57,11 @@ body.viewer { display: flex; flex-direction: column; height: 100vh; height: 100d
 #card { position: absolute; left: 8px; right: 8px; bottom: 60px; background: #fff; border-radius: 12px; padding: 10px 12px; box-shadow: 0 2px 12px rgba(0,0,0,.2); z-index: 3; }
 .gps-acc { fill: rgba(31,94,255,.12); stroke: rgba(31,94,255,.45); stroke-width: calc(1px / var(--k)); }
 .gps-dot { fill: #1f5eff; stroke: #fff; stroke-width: calc(3px / var(--k)); }
+#people { position: fixed; inset: 0; background: #fff; z-index: 10; overflow: auto; padding: 10px 14px; }
+#people[hidden] { display: none; }
+#people h3 { margin: 16px 0 6px; font-size: 15px; }
+#people .person { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+#people .person span { flex: 1; }
+#people label.opt { display: flex; gap: 8px; align-items: center; padding: 6px 0; }
+.peer circle { fill: #e8590c; stroke: #fff; stroke-width: calc(3px / var(--k)); }
+.peer text { font-size: calc(12px / var(--k)); font-weight: 600; fill: #7a2e00; paint-order: stroke; stroke: #fff; stroke-width: calc(3px / var(--k)); }
