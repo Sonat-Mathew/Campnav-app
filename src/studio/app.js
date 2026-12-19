@@ -573,7 +573,7 @@ function campusDialog() {
     d.innerHTML = `<form><h2>Publish as a new campus</h2>
       <label class="f">Campus name</label><input name="name" required value="${esc(S.map.name)}">
       <label class="f">Town or address</label><input name="place">
-      <label class="f">Link name (letters, numbers, dashes)</label><input name="slug" required pattern="[a-z0-9][a-z0-9-]{1,58}[a-z0-9]" value="${esc(slugify(S.map.name || ""))}">
+      <label class="f">Link name (letters, numbers, dashes)</label><input name="slug" required pattern="[a-z0-9][a-z0-9\\-]{1,58}[a-z0-9]" value="${esc(slugify(S.map.name || ""))}">
       <p class="err" style="color:var(--red)"></p>
       <div class="row"><button class="primary" type="submit">Create</button><button type="button" class="cancel">Cancel</button></div></form>`;
     d.querySelector(".cancel").onclick = () => { d.close(); d.remove(); resolve(null); };

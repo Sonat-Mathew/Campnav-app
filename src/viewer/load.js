@@ -27,12 +27,14 @@ export async function loadMap() {
 async function loadCampus(slug) {
   const caches_ = "caches" in self ? await caches.open("campnav-maps") : null;
   try {
+    if (!navigator.onLine) throw new Error("offline");
     const cloud = await import("../cloud.js");
     const c = await cloud.campusBySlug(slug);
     if (!c || !c.published_version || c.hidden) throw Object.assign(new Error("This campus map isn't available."), { gone: true });
     const m = await cloud.loadPublished(c);
     m.campus = c;
     await caches_?.put(cacheKey(slug), new Response(JSON.stringify(m), { headers: { "content-type": "application/json" } }));
+    if (caches_) caches.open("campnav-images").then(ic => { for (const f of m.floors) if (f.url) ic.match(f.url).then(hit => hit || ic.add(f.url)).catch(() => {}); });
     return m;
   } catch (err) {
     if (err.gone) { await caches_?.delete(cacheKey(slug)); throw err; }
