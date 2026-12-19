@@ -209,6 +209,7 @@ async function startLive() {
     floorUp: fid => floorOf(fid)?.up ?? null,
     onUpdate: p => liveUpdate(p),
     onHold: i => liveHold(i),
+    onOffRoute: () => offRouteCard(),
     log: ev => S.logRows.push([Math.round(performance.now()), ev]),
   });
   S.live = L; S.follow = true; S.logRows = []; S.offWarned = false;
@@ -222,7 +223,7 @@ async function startLive() {
 function stopLive() {
   if (!S.live) return;
   S.live.stop(); S.live = null; view.t.rot = 0; if (!S.gpsShow) stopGps(); $("#gpsBtn").hidden = !floorOf(S.floor)?.geo; view.apply(); view.onPan = null;
-  $("#banner").hidden = true; $("#liveBar").hidden = true; $("#top").hidden = false; $("#campusBar").hidden = false; $("#recenter").hidden = true; $("#tools").hidden = true;
+  $("#banner").hidden = true; $("#card").hidden = true; $("#liveBar").hidden = true; $("#top").hidden = false; $("#campusBar").hidden = false; $("#recenter").hidden = true; $("#tools").hidden = true;
   renderSheet(); draw();
 }
 $("#recenter").onclick = () => { S.follow = true; $("#recenter").hidden = true; if (S.live) liveUpdate(S.live.pos()); };
@@ -236,14 +237,20 @@ function liveUpdate(p) {
   }
   const left = S.v[S.v.length - 1].d - L.s;
   const next = S.dirs.find(d => d.d > L.s + 0.5);
-  const face = L.facing();
   let big = next ? next.text.replace(/^Walk [^,]+, then (.)/, (m, c) => c.toUpperCase()) : "You have arrived";
   let small = next ? `In ${unit(next.d - L.s)}` : "";
   if (L.hold >= 0) { big = transitionText(S.map, S.idx, S.v[L.hold], S.v[L.hold + 1], S.v[L.hold + 1].edge); small = "Tap the button when you get there"; }
-  else if (face != null && Math.abs(face) > 120 && L.steps > 3) { big = "Turn around"; small = "You are facing away from the route"; }
+  else if (L.wrongWay()) { big = "Turn around"; small = L.rev ? "You are walking away from the route" : "The route goes the other way"; }
   if (left < 0.5) { big = `You have arrived at ${nodeLabel(S.v[S.v.length - 1].node)}`; small = ""; }
   $("#banner").innerHTML = `<div class="big">${esc(big)}</div><div>${esc(small)}${small ? " · " : ""}${unit(Math.max(0, left))} left</div>`;
   renderLiveBar(); draw();
+}
+function offRouteCard() {
+  const c = $("#card"); c.hidden = false;
+  c.innerHTML = `<b>You may be off route.</b><div class="row"><button class="primary" id="offFix">Choose where I am</button><button id="offOk">I'm on route</button></div>`;
+  $("#offOk").onclick = () => { c.hidden = true; S.live?.onRoute(); };
+  $("#offFix").onclick = () => { c.hidden = true; stopLive(); openSearch("from"); };
+  try { navigator.vibrate?.([80, 60, 80]); } catch {}
 }
 function liveHold() { renderLiveBar(); try { navigator.vibrate?.([100, 60, 100]); } catch {} }
 function renderLiveBar() {

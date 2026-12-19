@@ -5,10 +5,18 @@ import { StepDetector } from "../ui/steps.js";
 import { native } from "../ui/native.js";
 
 export class Live {
-  constructor({ v, stride, floorUp, onUpdate, onHold, log }) {
-    Object.assign(this, { v, stride, floorUp, onUpdate, onHold, log: log || (() => {}) });
+  constructor({ v, stride, floorUp, onUpdate, onHold, onOffRoute, log }) {
+    Object.assign(this, { v, stride, floorUp, onUpdate, onHold, onOffRoute, log: log || (() => {}) });
     this.s = 0; this.steps = 0; this.hold = -1; this.passed = new Set();
-    this.heading = null; this.offset = null; this.calib = [];
+    this.heading = null; this.offset = null; this.calib = []; this.offFloor = null;
+    this.rev = 0; this.bad = 0; this.mute = 0;
+    this.corners = [];
+    for (let k = 1; k < v.length - 1; k++) {
+      const a = v[k - 1], b = v[k], c = v[k + 1];
+      if (a.floor !== b.floor || b.floor !== c.floor) continue;
+      const turn = angleDiff(bearing(a, b), bearing(b, c));
+      if (Math.abs(turn) >= 35) this.corners.push({ d: b.d, turn, out: bearing(b, c) });
+    }
     this.det = new StepDetector({ onStep: n => this.step(n), log: this.log });
     this.turn = { ref: null, active: false, start: 0, stable: 0, prev: null, lastStep: 0 };
     this.buzzed = new Set();
@@ -24,7 +32,7 @@ export class Live {
     try { this.wake = await navigator.wakeLock?.request("screen"); } catch {}
     this._vis = async () => { if (document.visibilityState === "visible" && this.wake?.released !== false) { try { this.wake = await navigator.wakeLock?.request("screen"); } catch {} } };
     document.addEventListener("visibilitychange", this._vis);
-    this.timer = setInterval(() => this.checkTurn(), 300);
+    this.timer = setInterval(() => { this.checkTurn(); this.onUpdate?.(this.pos()); }, 300);
     this.update();
   }
   stop() {
@@ -72,11 +80,41 @@ export class Live {
   }
   needsTap(i) { const a = this.v[i], b = this.v[i + 1]; return b && a.floor !== b.floor && (b.edge?.kind === "stairs" || b.edge?.kind === "lift" || b.edge?.kind === "entrance" || a.node.type === "stairs" || a.node.type === "lift"); }
   step(n = 1) {
-    this.steps += n;
-    this.turn.lastStep = performance.now();
-    this.calibrate();
-    this.advance(this.stride * n);
+    for (let k = 0; k < n; k++) {
+      this.steps++;
+      this.turn.lastStep = performance.now();
+      if (this.backwards()) continue;
+      this.rev = 0;
+      this.calibrate();
+      this.advance(this.stride);
+    }
   }
+  nearCorner(steps) { return this.corners.some(c => Math.abs(c.d - this.s) < steps * this.stride); }
+  // Compass heading in the floor image's frame (0 = up the image), or null.
+  mapHeading() { this.syncOffset(); return this.heading == null || this.offset == null ? null : (this.heading - this.offset + 360) % 360; }
+  // A step taken facing back along the route, with no nearby part of the route going that way, moves the arrow back.
+  backwards() {
+    const f = this.mapHeading(); if (f == null || this.hold >= 0) return false;
+    const p = this.pos();
+    if (Math.abs(angleDiff(p.bearing, f)) <= 135) return false;
+    const win = 4 * this.stride, v = this.v;
+    for (let i = 0; i + 1 < v.length; i++) {
+      const a = v[i], b = v[i + 1];
+      if (a.floor !== b.floor || b.d < this.s - win || a.d > this.s + win || Math.hypot(b.x - a.x, b.y - a.y) < 0.5) continue;
+      if (Math.abs(angleDiff(bearing(a, b), f)) <= 45) return false;
+    }
+    let min = 0; for (const i of this.passed) min = Math.max(min, this.v[i + 1].d);
+    this.rev++; this.s = Math.max(this.s - this.stride, min);
+    this.log("step-backwards"); this.update();
+    return true;
+  }
+  // "Turn around": facing well away from the route, not right at a corner (a lower bar once walking backwards).
+  wrongWay() {
+    const f = this.facing();
+    if (f == null || this.nearCorner(4) || this.hold >= 0) return false;
+    return Math.abs(f) > (this.rev ? 100 : 120);
+  }
+  onRoute() { this.bad = 0; this.mute = 20; }
   advance(dm) {
     if (this.hold >= 0) return;
     let s = Math.min(this.s + dm, this.v[this.v.length - 1].d);
@@ -92,32 +130,39 @@ export class Live {
     this.passed.add(this.hold);
     this.s = this.v[this.hold + 1].d;
     this.hold = -1; this.log("stairs-done");
-    this.offset = null; this.calib = [];
+    this.calib = [];
     this.update();
   }
   setS(s) { this.s = Math.max(0, Math.min(s, this.v[this.v.length - 1].d)); this.hold = -1; this.update(); }
 
-  // Compass offset: from the floor's known direction, else learned after 5 steady steps along a straight part.
-  expected(p) {
-    const up = this.floorUp(p.floor);
-    if (up != null) return (up + p.bearing) % 360;
-    if (this.offset != null) return (this.offset + p.bearing) % 360;
-    return null;
+  // Compass offset (heading of the image's "up"): the floor's known direction, set on each floor change,
+  // else learned after 5 steady steps along a straight part. Corrected a little on every good step and at corner snaps.
+  syncOffset() {
+    const f = this.pos().floor;
+    if (f === this.offFloor) return;
+    this.offFloor = f; this.calib = [];
+    const up = this.floorUp(f);
+    this.offset = up ?? null;
+    if (up != null) this.log("direction-known " + up);
   }
+  expected(p) { this.syncOffset(); return this.offset == null ? null : (this.offset + p.bearing) % 360; }
   calibrate() {
     if (this.heading == null) return;
-    const p = this.pos();
-    if (this.floorUp(p.floor) != null) return;
-    const i = p.i, a = this.v[i], b = this.v[i + 1];
-    if (!b || a.floor !== b.floor || b.d - a.d < 3) { this.calib = []; return; }
-    this.calib.push((this.heading - p.bearing + 360) % 360);
-    if (this.calib.length > 5) this.calib.shift();
-    if (this.calib.length === 5 && this.offset == null) {
-      const c = this.calib[0];
-      if (this.calib.every(x => Math.abs(angleDiff(c, x)) < 25)) { this.offset = c; this.log("calibrated " + c.toFixed(0)); }
-    } else if (this.offset != null && Math.abs(angleDiff(this.offset, this.calib[this.calib.length - 1])) < 40) {
-      this.offset = (this.offset + angleDiff(this.offset, this.calib[this.calib.length - 1]) * 0.05 + 360) % 360;
+    this.syncOffset();
+    const p = this.pos(), a = this.v[p.i], b = this.v[p.i + 1];
+    if (this.offset == null) {
+      if (!b || a.floor !== b.floor || b.d - a.d < 3) { this.calib = []; return; }
+      this.calib.push((this.heading - p.bearing + 360) % 360);
+      if (this.calib.length > 5) this.calib.shift();
+      const c = this.calib[4];
+      if (this.calib.length === 5 && this.calib.every(x => Math.abs(angleDiff(c, x)) < 25)) { this.offset = c; this.log("calibrated " + c.toFixed(0)); }
+    } else {
+      const d = angleDiff((this.offset + p.bearing) % 360, this.heading);
+      if (Math.abs(d) < 40) { this.offset = (this.offset + 0.05 * d + 360) % 360; this.bad = 0; }
+      else if (!this.nearCorner(6) && !this.turn.active && Math.abs(d) <= 135) this.bad++;
+      if (this.bad >= 5 && !this.mute) { this.mute = 999; this.log("off-route"); this.onOffRoute?.(); }
     }
+    if (this.mute > 0) this.mute--;
   }
   // Turn detection: a settled heading change of 50°+ moves the position toward a matching route corner.
   checkTurn() {
@@ -130,18 +175,16 @@ export class Live {
     if (T.stable < 2) return;
     const net = angleDiff(T.ref, h); T.active = false; T.ref = h;
     if (Math.abs(net) < 50 || performance.now() - T.lastStep > 3000 || this.hold >= 0) return;
-    const v = this.v, maxAhead = 8 * this.stride, maxBack = 3 * this.stride;
+    const maxAhead = 8 * this.stride, maxBack = 3 * this.stride;
     let best = null;
-    for (let k = 1; k < v.length - 1; k++) {
-      const a = v[k - 1], b = v[k], c = v[k + 1];
-      if (a.floor !== b.floor || b.floor !== c.floor) continue;
-      if (b.d < this.s - maxBack || b.d > this.s + maxAhead) continue;
-      const rt = angleDiff(bearing(a, b), bearing(b, c));
-      if (Math.abs(rt) < 35 || Math.sign(rt) !== Math.sign(net) || Math.abs(rt - net) > 60) continue;
-      if (!best || Math.abs(b.d - this.s) < Math.abs(best.d - this.s)) best = b;
+    for (const c of this.corners) {
+      if (c.d < this.s - maxBack || c.d > this.s + maxAhead) continue;
+      if (Math.sign(c.turn) !== Math.sign(net) || Math.abs(c.turn - net) > 60) continue;
+      if (!best || Math.abs(c.d - this.s) < Math.abs(best.d - this.s)) best = c;
     }
     if (!best) { this.log("turn-no-corner " + net.toFixed(0)); return; }
     this.s += (best.d - this.s) * 0.7;
+    if (this.offset != null) { this.offset = (this.offset + 0.3 * angleDiff((this.offset + best.out) % 360, h) + 360) % 360; this.bad = 0; }
     this.log("snap " + best.d.toFixed(1));
     this.update();
   }
