@@ -426,7 +426,7 @@ async function renderPeople() {
       <h3>People I share with</h3>${SH.out.map(r => `<div class="person"><span>${esc(r.viewer_name)}</span><button data-o="${r.owner}" data-v="${r.viewer}">Remove</button></div>`).join("") || '<p class="muted">Nobody yet.</p>'}
       <form id="pAdd" class="row"><input name="email" type="email" placeholder="Their account email" required class="grow"><button class="primary">Add</button></form><p id="pErr" class="muted"></p>
       <h3>Sharing with me</h3>${SH.in.map(r => `<div class="person"><span>${esc(r.owner_name)} <small class="muted">${seen.has(r.owner) ? "on the map now" : "not sharing right now"}</small></span><button data-o="${r.owner}" data-v="${r.viewer}">Stop seeing</button></div>`).join("") || '<p class="muted">Nobody yet.</p>'}
-      ${SH.mode === "campus" || SH.visible().length ? `<p class="muted small">${SH.visible().length} people on the map now.</p>` : ""}`;
+      ${SH.mode === "campus" || SH.visible().length ? `<p class="muted small">${SH.visible().length} ${SH.visible().length === 1 ? "person" : "people"} on the map now.</p>` : ""}`;
     for (const r of box.querySelectorAll("[name=mode]")) r.onchange = () => { SH.setMode(r.value); shareSent = false; renderPeople(); };
     const share = await import("../share.js");
     for (const b of box.querySelectorAll("button[data-o]")) b.onclick = async () => { await share.removeShare(b.dataset.o, b.dataset.v).catch(e => toast(e.message)); await SH.restart(); };
