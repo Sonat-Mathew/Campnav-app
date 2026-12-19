@@ -13,17 +13,20 @@
   <input id="campusName" placeholder="Campus name" aria-label="Campus name">
   <select id="projects" aria-label="Open project"></select>
   <button id="newProject">New</button>
-  <button id="importJson">Import</button>
+  <button id="importJson" title="A .campnav.json file, or an old Campnav site: graph.json, outdoor.json and the floor images. You can also drop them on this window.">Import</button>
   <button id="exportJson">Export</button>
-  <button id="preview" class="primary">Open in viewer</button>
+  <button id="preview">Open in viewer</button>
+  <button id="publish" class="primary">Publish</button>
   <span id="saved" class="muted"></span>
+  <span style="flex:1"></span>
+  <button id="account">Sign in</button>
 </header>
 <aside id="side">
   <h2>Buildings</h2>
   <div id="buildings"></div>
   <label class="row"><button id="addPdf" class="primary">Add floor plans (PDF)</button></label>
   <input id="pdfInput" type="file" accept="application/pdf" multiple hidden>
-  <input id="jsonInput" type="file" accept=".json,application/json" hidden>
+  <input id="jsonInput" type="file" accept=".json,application/json,image/*" multiple hidden>
   <h2>Problems <span id="issueCount" class="muted"></span></h2>
   <div id="issues"></div>
 </aside>

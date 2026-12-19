@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Campnav super-admin</title>
+<link rel="stylesheet" href="src/ui/style.css">
+<style>
+  main { max-width: 900px; margin: 0 auto; padding: 16px; }
+  table { width: 100%; border-collapse: collapse; background: #fff; }
+  td, th { text-align: left; padding: 8px; border-bottom: 1px solid var(--line); vertical-align: top; font-size: 14px; }
+  .pending { background: #fff8e6; }
+</style>
+</head>
+<body>
+<main>
+  <div class="row"><h1 style="margin:0;font-size:20px">Campnav super-admin</h1><span style="flex:1"></span><button id="acct">Sign in</button></div>
+  <div id="body"><p class="muted">Sign in with the super-admin account.</p></div>
+</main>
+<script type="module">
+import * as cloud from "./src/cloud.js";
+import { signInDialog } from "./src/ui/account.js";
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+async function load() {
+  const me = await cloud.me().catch(() => null);
+  $("#acct").textContent = me ? "Sign out" : "Sign in";
+  $("#acct").onclick = async () => { if (me) await cloud.signOut(); else await signInDialog({ title: "Super-admin sign in" }); load(); };
+  if (!me) return;
+  if (me.profile?.role !== "superadmin") { $("#body").innerHTML = '<p class="muted">This account is not the super-admin.</p>'; return; }
+  const [reqs, camps] = await Promise.all([cloud.adminRequests(), cloud.allCampuses()]);
+  $("#body").innerHTML = `<h2>Admin access</h2><table><tr><th>Who</th><th>Their note</th><th>Status</th><th></th></tr>
+    ${reqs.filter(r => r.role !== "superadmin").map(r => `<tr class="${r.admin_status === "pending" ? "pending" : ""}"><td>${esc(r.display_name)}<br><span class="muted">${esc(r.email)}</span></td><td>${esc(r.admin_note)}</td><td>${esc(r.role === "admin" ? "admin" : r.admin_status)}</td>
+      <td>${r.role === "admin" ? `<button data-u="${r.id}" data-a="0">Remove admin</button>` : `<button class="primary" data-u="${r.id}" data-a="1">Approve</button> <button data-u="${r.id}" data-a="0">Reject</button>`}</td></tr>`).join("") || '<tr><td colspan="4" class="muted">No requests.</td></tr>'}</table>
+    <h2>Campuses</h2><table><tr><th>Campus</th><th>Published</th><th>Shown</th><th></th></tr>
+    ${camps.map(c => `<tr><td><b>${esc(c.name)}</b><br><span class="muted">${esc(c.place || "")} · ${esc(c.slug)}</span></td><td>${c.published_version ? "version " + c.published_version : "not yet"}</td><td>${c.hidden ? "taken down" : "yes"}</td>
+      <td>${c.published_version ? `<a href="index.html?c=${encodeURIComponent(c.slug)}" target="_blank">Open</a> ` : ""}<button data-c="${c.id}" data-h="${c.hidden ? 0 : 1}">${c.hidden ? "Put back" : "Take down"}</button></td></tr>`).join("") || '<tr><td colspan="4" class="muted">No campuses yet.</td></tr>'}</table>`;
+  for (const b of document.querySelectorAll("[data-u]")) b.onclick = async () => { await cloud.decideAdmin(b.dataset.u, b.dataset.a === "1").catch(e => alert(e.message)); load(); };
+  for (const b of document.querySelectorAll("[data-c]")) b.onclick = async () => { if (b.dataset.h === "1" && !confirm("Take this map down? Nobody will see it until you put it back.")) return; await cloud.updateCampus(b.dataset.c, { hidden: b.dataset.h === "1" }).catch(e => alert(e.message)); load(); };
+}
+cloud.onAuth(load);
+load();
+</script>
+</body>
+</html>

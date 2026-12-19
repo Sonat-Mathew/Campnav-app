@@ -3,12 +3,13 @@ import { index, route, search, nodeLabel } from "../core/map.js";
 import { routeLine, directions, transitionText } from "../core/directions.js";
 import { loadMap } from "./load.js";
 import { Live } from "./live.js";
+import { showHome, bookmarkButton } from "./home.js";
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const S = { map: null, idx: null, floor: null, from: null, to: null, r: null, v: null, dirs: null, live: null, follow: true, picking: null, logRows: [] };
 const view = new MapView($("#mapwrap"));
-const stride = () => parseFloat(localStorage.getItem("stride")) || 0.7;
+const stride = () => parseFloat(localStorage.getItem("stride")) || S.map?.stride || 0.7;
 const steps = m => Math.max(1, Math.round(m / stride()));
 const unit = m => `${steps(m)} steps`;
 function toast(msg, ms = 2500) { const t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), ms); }
@@ -17,11 +18,15 @@ const bOf = f => S.map.buildings.find(b => b.id === f?.building);
 const where = n => { const f = floorOf(n.floor); return `${bOf(f)?.name || ""}, ${f?.name || ""}`; };
 
 async function init() {
+  if ("serviceWorker" in navigator && location.protocol !== "file:") navigator.serviceWorker.register("sw.js").catch(() => {});
   let m;
   try { m = await loadMap(); } catch (err) { return empty(err.message); }
-  if (!m) return empty("No campus map is open. Open one from Campnav Studio with “Open in viewer”, or from a shared link.");
+  if (!m) { $("#top").hidden = true; return showHome($("#home")); }
   S.map = m; S.idx = index(m);
   document.title = `${m.name || "Campus"} · Campnav`;
+  $("#campusBar").hidden = false; $("#campusName").textContent = m.name + (m.offline ? " (offline copy)" : "");
+  $("#toHome").onclick = () => { location.href = location.pathname; };
+  if (m.campus) { $("#star").hidden = false; bookmarkButton($("#star"), m.campus.id); }
   const q = new URLSearchParams(location.search);
   S.from = q.get("from") && S.idx.node.get(q.get("from")) ? q.get("from") : null;
   S.to = q.get("to") && S.idx.node.get(q.get("to")) ? q.get("to") : null;
@@ -29,7 +34,7 @@ async function init() {
   await showFloor(first?.id, true);
   update();
 }
-function empty(msg) { const e = $("#empty"); e.hidden = false; e.innerHTML = `<div><h2>Campnav</h2><p class="muted">${esc(msg)}</p></div>`; }
+function empty(msg) { const e = $("#empty"); e.hidden = false; e.innerHTML = `<div><h2>Campnav</h2><p class="muted">${esc(msg)}</p><p><a href="${location.pathname}">See all campuses</a></p></div>`; }
 
 // ---------- floors ----------
 async function showFloor(fid, fit) {
@@ -189,14 +194,14 @@ async function startLive() {
   });
   S.live = L; S.follow = true; S.logRows = [];
   await L.start();
-  $("#sheet").hidden = true; $("#top").hidden = true; $("#banner").hidden = false;
+  $("#sheet").hidden = true; $("#top").hidden = true; $("#campusBar").hidden = true; $("#banner").hidden = false;
   renderLiveBar(); liveUpdate(L.pos());
   view.onPan = () => { if (S.live) { S.follow = false; $("#recenter").hidden = false; } };
 }
 function stopLive() {
   if (!S.live) return;
   S.live.stop(); S.live = null; view.t.rot = 0; view.apply(); view.onPan = null;
-  $("#banner").hidden = true; $("#liveBar").hidden = true; $("#top").hidden = false; $("#recenter").hidden = true; $("#tools").hidden = true;
+  $("#banner").hidden = true; $("#liveBar").hidden = true; $("#top").hidden = false; $("#campusBar").hidden = false; $("#recenter").hidden = true; $("#tools").hidden = true;
   renderSheet(); draw();
 }
 $("#recenter").onclick = () => { S.follow = true; $("#recenter").hidden = true; if (S.live) liveUpdate(S.live.pos()); };
@@ -225,7 +230,8 @@ function renderLiveBar() {
   bar.hidden = false;
   if (L.hold >= 0) {
     const f = floorOf(S.v[L.hold + 1].floor);
-    bar.innerHTML = `<button id="floorBtn" class="primary">I'm on the ${esc(f.name.toLowerCase())}</button>`;
+    const e = S.v[L.hold + 1].edge, b = bOf(f);
+    bar.innerHTML = `<button id="floorBtn" class="primary">${e?.kind === "entrance" ? (b?.outdoor ? "I'm outside" : `I'm inside ${esc(b?.name || "")}`) : `I'm on the ${esc(f.name.toLowerCase())}`}</button>`;
     $("#floorBtn").onclick = () => L.confirmFloor();
     return;
   }
@@ -248,6 +254,14 @@ function renderTools() {
   $("#turnMap").onclick = () => { localStorage.setItem("turnMap", localStorage.getItem("turnMap") === "0" ? "1" : "0"); if (localStorage.getItem("turnMap") === "0") { view.t.rot = 0; view.apply(); } renderTools(); };
   $("#dlLog").onclick = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["t_ms,event\n" + S.logRows.map(r => r.join(",")).join("\n")], { type: "text/csv" })); a.download = "livelog.csv"; a.click(); };
 }
+// Drop a map file (or an old Campnav site folder) on the viewer to open it.
+addEventListener("dragover", e => e.preventDefault());
+addEventListener("drop", async e => {
+  e.preventDefault();
+  const { importFiles, droppedFiles } = await import("../studio/importer.js");
+  try { const { id } = await importFiles(await droppedFiles(e.dataTransfer)); location.href = `?local=${encodeURIComponent(id)}`; }
+  catch (err) { toast(err.message, 5000); }
+});
 document.addEventListener("keydown", e => { if (e.code === "Space" && S.live && !e.target.matches("input")) { e.preventDefault(); S.live.step(); } });
 
 init();

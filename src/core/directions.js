@@ -18,6 +18,7 @@ export const angleDiff = (a, b) => ((b - a + 540) % 360) - 180;
 export function transitionText(map, idx, a, b, e) {
   const fa = idx.floor.get(a.floor), fb = idx.floor.get(b.floor);
   const ba = map.buildings.find(x => x.id === fa.building), bb = map.buildings.find(x => x.id === fb.building);
+  if (e?.kind === "entrance" || ba?.outdoor || bb?.outdoor) return bb?.outdoor ? `Leave ${ba?.name || "the building"} by the entrance` : `Enter ${bb?.name || "the building"} (${fb.name.toLowerCase()})`;
   if (e?.kind === "lift") return `Take the lift to the ${fb.name.toLowerCase()}`;
   if (ba?.id !== bb?.id) return `Cross into ${bb?.name || "the next building"} (${fb.name.toLowerCase()})`;
   if (e?.kind === "stairs" || a.node.type === "stairs") return `Take the stairs ${fb.level > fa.level ? "up" : "down"} to the ${fb.name.toLowerCase()}`;

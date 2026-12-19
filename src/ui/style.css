@@ -13,3 +13,9 @@ input, select { border: 1px solid var(--line); border-radius: 8px; padding: 6px 
 .muted { color: var(--mut); }
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #17202a; color: #fff; padding: 10px 14px; border-radius: 10px; z-index: 99; max-width: 90vw; }
 [hidden] { display: none !important; }
+dialog { border: 0; border-radius: 12px; padding: 16px; max-width: 900px; width: min(95vw, 900px); }
+dialog.acct { max-width: 380px; }
+dialog.acct input { width: 100%; }
+label.f { display: block; font-size: 13px; color: var(--mut); margin: 8px 0 3px; }
+.row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 6px 0; }
+textarea { font: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }

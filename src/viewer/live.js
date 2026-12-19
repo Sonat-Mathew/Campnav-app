@@ -85,7 +85,7 @@ export class Live {
     this.lastBearing = br;
     return { floor: a.floor, x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y), i, bearing: br };
   }
-  needsTap(i) { const a = this.v[i], b = this.v[i + 1]; return b && a.floor !== b.floor && (b.edge?.kind === "stairs" || b.edge?.kind === "lift" || a.node.type === "stairs" || a.node.type === "lift"); }
+  needsTap(i) { const a = this.v[i], b = this.v[i + 1]; return b && a.floor !== b.floor && (b.edge?.kind === "stairs" || b.edge?.kind === "lift" || b.edge?.kind === "entrance" || a.node.type === "stairs" || a.node.type === "lift"); }
   step(n = 1) {
     this.steps += n;
     this.turn.lastStep = performance.now();

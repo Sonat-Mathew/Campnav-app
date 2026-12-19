@@ -40,3 +40,15 @@ body.viewer { display: flex; flex-direction: column; height: 100vh; height: 100d
 .pin { stroke: #fff; stroke-width: calc(2px / var(--k)); }
 .mk text { font-size: calc(13px / var(--k)); paint-order: stroke; stroke: #fff; stroke-width: calc(4px / var(--k)); fill: #3b1d82; font-weight: 600; }
 .me { fill: #1f5eff; stroke: #fff; stroke-width: calc(2px / var(--k)); }
+#home { position: fixed; inset: 0; background: var(--bg); z-index: 20; overflow: auto; }
+.home { max-width: 640px; margin: 0 auto; padding: 16px; }
+.home h1 { margin: 0; font-size: 22px; }
+.home input[type=search] { width: 100%; font-size: 16px; padding: 12px; margin: 10px 0; }
+.home .grow, .grow { flex: 1; }
+.campus { display: flex; align-items: center; gap: 8px; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin: 6px 0; cursor: pointer; }
+.campus > div { flex: 1; }
+.campus small { display: block; color: var(--mut); }
+.star { font-size: 20px; border: 0; background: none; }
+#campusBar { display: flex; align-items: center; gap: 6px; padding: 6px 10px 0; background: #fff; }
+#campusBar b { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.small { font-size: 13px; }

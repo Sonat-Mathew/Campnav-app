@@ -3,9 +3,12 @@ import { emptyMap, uid, index, checks, nodeLabel, edgeLength } from "../core/map
 import { pickScale } from "../pipeline/index.js";
 import { matchVertical } from "../pipeline/link.js";
 import * as store from "./store.js";
+import { importFiles, droppedFiles } from "./importer.js";
+import * as cloud from "../cloud.js";
+import { signInDialog, requestAdminDialog } from "../ui/account.js";
 
 const $ = s => document.querySelector(s);
-const S = { map: null, floor: null, tool: "select", sel: null, pending: null, urls: new Map(), dismissed: new Set() };
+const S = { me: null, mine: [], map: null, floor: null, tool: "select", sel: null, pending: null, urls: new Map(), dismissed: new Set() };
 const view = new MapView($("#host"));
 const TOOLS = [
   ["select", "Select / move", "Tap a point or line to edit it. Drag points to move them."],
@@ -28,7 +31,7 @@ let saveTimer;
 function changed(redraw = true) {
   $("#saved").textContent = "Saving…";
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(async () => { await store.put("projects", S.map.id, S.map); localStorage.setItem("studio.last", S.map.id); $("#saved").textContent = "Saved"; refreshIssues(); }, 400);
+  saveTimer = setTimeout(async () => { await store.put("projects", S.map.id, S.map); localStorage.setItem("studio.last", S.map.id); $("#saved").textContent = "Saved on this device"; refreshIssues(); queueCloud(); }, 400);
   if (redraw) render();
 }
 async function imageUrl(fid) {
@@ -41,7 +44,10 @@ async function imageUrl(fid) {
 async function listProjects() {
   const ids = await store.keys("projects");
   const sel = $("#projects"); sel.innerHTML = "";
-  for (const id of ids) { const p = await store.get("projects", id); const o = new Option(p.name || "Untitled campus", id); sel.add(o); }
+  const linked = new Set();
+  for (const id of ids) { const p = await store.get("projects", id); if (p.cloud) linked.add(p.cloud.campusId); sel.add(new Option((p.name || "Untitled campus") + (p.cloud ? " (online)" : ""), id)); }
+  const extra = S.mine.filter(c => !linked.has(c.id));
+  if (extra.length) { const g = document.createElement("optgroup"); g.label = "Your campuses online"; for (const c of extra) g.appendChild(new Option(c.name, "cloud:" + c.id)); sel.appendChild(g); }
   sel.value = S.map?.id || "";
 }
 async function openProject(id) {
@@ -471,7 +477,7 @@ function autoLink(bid) {
 
 // ---------- header ----------
 $("#campusName").onchange = async e => { S.map.name = e.target.value.trim(); await store.put("projects", S.map.id, S.map); listProjects(); };
-$("#projects").onchange = e => openProject(e.target.value);
+$("#projects").onchange = e => e.target.value.startsWith("cloud:") ? openCloud(e.target.value.slice(6)) : openProject(e.target.value);
 $("#newProject").onclick = () => openProject(null);
 $("#exportJson").onclick = async () => {
   const out = JSON.parse(JSON.stringify(S.map));
@@ -481,17 +487,125 @@ $("#exportJson").onclick = async () => {
   a.download = (S.map.name || "campus").replace(/[^\w-]+/g, "_") + ".campnav.json"; a.click();
 };
 $("#importJson").onclick = () => $("#jsonInput").click();
-$("#jsonInput").onchange = async ev => {
-  const file = ev.target.files[0]; ev.target.value = ""; if (!file) return;
+$("#jsonInput").onchange = async ev => { const files = [...ev.target.files]; ev.target.value = ""; if (files.length) await importAndOpen(files); };
+async function importAndOpen(files) {
   try {
-    const m = JSON.parse(await file.text());
-    if (m.format !== "campnav-map/1") throw new Error("Not a Campnav map file");
-    m.id = uid();
-    for (const f of m.floors) { if (typeof f.image === "string" && f.image.startsWith("data:")) { await store.put("images", f.id, await (await fetch(f.image)).blob()); } delete f.image; }
-    await store.put("projects", m.id, m); await openProject(m.id);
-  } catch (err) { toast("Import failed: " + err.message, 5000); }
-};
+    const { id, missing } = await importFiles(files);
+    await openProject(id);
+    toast(missing.length ? `Imported. ${missing.length} floor images were missing; see Problems.` : "Imported.", 4000);
+  } catch (err) { toast("Import failed: " + err.message, 6000); }
+}
+addEventListener("dragover", e => e.preventDefault());
+addEventListener("drop", async e => {
+  e.preventDefault();
+  const files = await droppedFiles(e.dataTransfer);
+  if (files.some(f => /\.pdf$/i.test(f.name))) { $("#pdfInput").files = e.dataTransfer.files; $("#pdfInput").onchange({ target: $("#pdfInput") }); return; }
+  if (files.length) importAndOpen(files);
+});
 $("#preview").onclick = async () => { await store.put("projects", S.map.id, S.map); window.open(`index.html?local=${encodeURIComponent(S.map.id)}`, "_blank"); };
 
+// ---------- account, cloud drafts, publishing ----------
+async function refreshMe() {
+  try { S.me = await cloud.me(); } catch { S.me = null; }
+  const b = $("#account");
+  b.textContent = S.me ? `${S.me.profile?.display_name || S.me.user.email} · ${S.me.profile?.role === "user" ? (S.me.profile.admin_status === "pending" ? "admin request pending" : "not an admin") : S.me.profile?.role || ""}` : "Sign in";
+  S.mine = S.me && isAdmin() ? await cloud.myCampuses(S.me.user.id).catch(() => []) : [];
+  if (S.map) listProjects();
+}
+const isAdmin = () => ["admin", "superadmin"].includes(S.me?.profile?.role);
+$("#account").onclick = async () => {
+  if (!S.me) { await signInDialog({ title: "Sign in to Campnav Studio" }); return refreshMe(); }
+  const p = S.me.profile;
+  if (p?.role === "user" && p.admin_status !== "pending") {
+    if (confirm("You need admin access to publish maps. Request it now? (Cancel to sign out instead.)")) { if (await requestAdminDialog()) toast("Request sent. You'll be able to publish once it's approved."); }
+    else { await cloud.signOut(); }
+  } else if (confirm("Sign out?")) await cloud.signOut();
+  refreshMe();
+};
+cloud.onAuth(() => refreshMe());
+
+let cloudTimer;
+function queueCloud() {
+  if (!S.me || !isAdmin() || !S.map.cloud) return;
+  clearTimeout(cloudTimer);
+  cloudTimer = setTimeout(() => syncDraft().catch(err => { $("#saved").textContent = "Online save failed: " + err.message; }), 3000);
+}
+async function uploadImages() {
+  const cid = S.map.cloud.campusId;
+  for (const f of S.map.floors) {
+    if (f.image) continue;
+    const blob = await store.get("images", f.id);
+    if (blob) f.image = await cloud.uploadImage(cid, f.id, blob);
+  }
+  await store.put("projects", S.map.id, S.map);
+}
+async function syncDraft() {
+  $("#saved").textContent = "Saving online…";
+  await uploadImages();
+  const { cloud: c, ...rest } = S.map;
+  await cloud.saveDraft(c.campusId, rest);
+  $("#saved").textContent = "Saved online";
+}
+async function openCloud(campusId) {
+  const c = S.mine.find(x => x.id === campusId);
+  $("#saved").textContent = "Downloading draft…";
+  try {
+    let m = await cloud.loadDraft(campusId);
+    if (!m && c.published_version) m = await cloud.loadPublished(c);
+    if (!m) throw new Error("No draft saved online for this campus yet.");
+    m.id = uid(); m.cloud = { campusId, slug: c.slug };
+    for (const f of m.floors) {
+      if (!f.image) continue;
+      const r = await fetch(cloud.imageUrl(f.image));
+      if (r.ok) await store.put("images", f.id, await r.blob());
+      delete f.url;
+    }
+    await store.put("projects", m.id, m);
+    await openProject(m.id);
+    $("#saved").textContent = "Opened from online draft";
+  } catch (err) { toast("Couldn't open: " + err.message, 5000); listProjects(); }
+}
+function slugify(s) { return s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "campus"; }
+function campusDialog() {
+  return new Promise(resolve => {
+    const d = document.createElement("dialog"); d.className = "acct";
+    d.innerHTML = `<form><h2>Publish as a new campus</h2>
+      <label class="f">Campus name</label><input name="name" required value="${esc(S.map.name)}">
+      <label class="f">Town or address</label><input name="place">
+      <label class="f">Link name (letters, numbers, dashes)</label><input name="slug" required pattern="[a-z0-9][a-z0-9-]{1,58}[a-z0-9]" value="${esc(slugify(S.map.name || ""))}">
+      <p class="err" style="color:var(--red)"></p>
+      <div class="row"><button class="primary" type="submit">Create</button><button type="button" class="cancel">Cancel</button></div></form>`;
+    d.querySelector(".cancel").onclick = () => { d.close(); d.remove(); resolve(null); };
+    d.querySelector("[name=name]").oninput = e => { d.querySelector("[name=slug]").value = slugify(e.target.value); };
+    d.querySelector("form").onsubmit = async e => {
+      e.preventDefault(); const f = new FormData(e.target);
+      try { const c = await cloud.createCampus({ name: f.get("name").trim(), place: f.get("place").trim() || null, slug: f.get("slug") }); d.close(); d.remove(); resolve(c); }
+      catch (err) { d.querySelector(".err").textContent = /duplicate|unique/i.test(err.message) ? "That link name is taken. Pick another." : err.message; }
+    };
+    document.body.appendChild(d); d.showModal();
+  });
+}
+$("#publish").onclick = async () => {
+  if (!S.me) { await signInDialog({ title: "Sign in to publish" }); await refreshMe(); if (!S.me) return; }
+  if (!isAdmin()) { toast(S.me.profile?.admin_status === "pending" ? "Your admin request is still waiting for approval." : "Only approved admins can publish. Use your account button to request access.", 5000); return; }
+  if (!S.map.floors.length) return toast("Add some floors first.");
+  const problems = checks(S.map).filter(c => c.kind === "unreachable").length;
+  if (problems && !confirm(`${problems} places can't be reached on this map. Publish anyway?`)) return;
+  if (!S.map.cloud) {
+    const c = await campusDialog(); if (!c) return;
+    S.map.cloud = { campusId: c.id, slug: c.slug }; S.map.name = c.name; $("#campusName").value = c.name;
+    await store.put("projects", S.map.id, S.map); await refreshMe();
+  }
+  const note = prompt("What changed in this version? (optional)", "") ?? null;
+  try {
+    await syncDraft();
+    const { cloud: c, issues, id, ...pub } = JSON.parse(JSON.stringify(S.map));
+    for (const f of pub.floors) delete f.source;
+    const v = await cloud.publish(c.campusId, pub, note || null);
+    const link = new URL(`index.html?c=${c.slug}`, location.href).href;
+    $("#saved").innerHTML = `Published version ${v}: <a href="${link}" target="_blank">${esc(link)}</a>`;
+  } catch (err) { toast("Publish failed: " + err.message, 6000); }
+};
+
 renderTools();
-openProject(localStorage.getItem("studio.last"));
+refreshMe().finally(() => openProject(localStorage.getItem("studio.last")));

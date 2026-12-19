@@ -5,7 +5,12 @@ Turn a campus's floor-plan PDFs into a navigable indoor map, then publish it for
 - **Studio** (`studio.html`): an admin uploads vector floor-plan PDFs. The app drafts each floor (rooms, corridors, doors, stairs), links stairs between floors, and flags problems. The admin fixes the draft with the editor tools, sets the scale and opens it in the viewer.
 - **Viewer** (`index.html`): search for rooms, get a route across floors and buildings with step counts and directions, and follow it in live mode (step counting and compass, a tap at stairs).
 
-Everything runs in the browser; no server is needed yet. Drafts are saved on the device (IndexedDB) and can be exported as a `.campnav.json` file.
+- **Directory** (`index.html` with no map open): search published campuses, bookmark them, open one (`index.html?c=<link name>`). Maps opened once keep working offline.
+- **Super-admin** (`admin.html`): approve admin requests, take maps down.
+
+PDF processing and routing run in the browser. Accounts, drafts, published versions, bookmarks and floor images live in Supabase (setup: `supabase/README.md`). Drafts are also kept on the device and can be exported as `.campnav.json`.
+
+The studio's Import (or dropping files on the studio or viewer) also takes an original Campnav site: `graph.json`, `outdoor.json` and the floor images. Step counts are kept: lengths are stored as steps × 0.7 m and the viewer's default step length is 0.7 m.
 
 ## Run locally
 
