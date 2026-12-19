@@ -25,7 +25,8 @@
 <aside id="side">
   <h2>Buildings</h2>
   <div id="buildings"></div>
-  <label class="row"><button id="addPdf" class="primary">Add floor plans (PDF)</button></label>
+  <label class="row"><button id="addPdf" class="primary">Add floor plans (PDF)</button><button id="addOutdoor">Add outdoor map</button></label>
+  <input id="outdoorInput" type="file" accept="image/*,application/pdf" hidden>
   <input id="pdfInput" type="file" accept="application/pdf" multiple hidden>
   <input id="jsonInput" type="file" accept=".json,application/json,image/*" multiple hidden>
   <h2>Problems <span id="issueCount" class="muted"></span></h2>
@@ -33,7 +34,7 @@
 </aside>
 <main id="stage">
   <div id="tools"></div>
-  <div id="host"><div id="hint"></div></div>
+  <div id="host"><div id="hint"></div><div id="survey" hidden></div></div>
 </main>
 <aside id="props"></aside>
 <dialog id="importDlg"></dialog>

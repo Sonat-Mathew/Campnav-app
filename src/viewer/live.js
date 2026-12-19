@@ -1,24 +1,22 @@
 // Live mode: position = distance along the planned route, moved by step counting.
 // Compass turns snap the position to route corners. Stairs and lifts wait for a tap.
 import { bearing, angleDiff } from "../core/directions.js";
+import { StepDetector } from "../ui/steps.js";
 
 export class Live {
   constructor({ v, stride, floorUp, onUpdate, onHold, log }) {
     Object.assign(this, { v, stride, floorUp, onUpdate, onHold, log: log || (() => {}) });
     this.s = 0; this.steps = 0; this.hold = -1; this.passed = new Set();
     this.heading = null; this.offset = null; this.calib = [];
-    this.sens = parseFloat(localStorage.getItem("stepSens")) || 1.2;
-    this.sig = { lp: 9.8, g: 9.8, armed: true, last: 0, cands: [], t: 0 };
+    this.det = new StepDetector({ onStep: n => this.step(n), log: this.log });
     this.turn = { ref: null, active: false, start: 0, stable: 0, prev: null, lastStep: 0 };
     this.buzzed = new Set();
-    this._motion = e => this.onMotion(e);
     this._orient = e => this.onOrient(e);
   }
 
   async start() {
-    try { if (typeof DeviceMotionEvent?.requestPermission === "function") await DeviceMotionEvent.requestPermission(); } catch {}
+    await this.det.start();
     try { if (typeof DeviceOrientationEvent?.requestPermission === "function") await DeviceOrientationEvent.requestPermission(); } catch {}
-    addEventListener("devicemotion", this._motion);
     if ("ondeviceorientationabsolute" in window) addEventListener("deviceorientationabsolute", this._orient);
     else addEventListener("deviceorientation", this._orient);
     try { this.wake = await navigator.wakeLock?.request("screen"); } catch {}
@@ -28,7 +26,7 @@ export class Live {
     this.update();
   }
   stop() {
-    removeEventListener("devicemotion", this._motion);
+    this.det.stop();
     removeEventListener("deviceorientationabsolute", this._orient);
     removeEventListener("deviceorientation", this._orient);
     document.removeEventListener("visibilitychange", this._vis);
@@ -37,25 +35,8 @@ export class Live {
   }
 
   // ---- sensors ----
-  onMotion(e) {
-    const a = e.accelerationIncludingGravity; if (!a || a.x == null) return;
-    const t = e.timeStamp / 1000, s = this.sig;
-    const dt = s.t ? Math.min(0.2, t - s.t) : 0.02; s.t = t;
-    const m = Math.hypot(a.x, a.y, a.z);
-    s.lp += (m - s.lp) * (dt / (0.04 + dt));
-    s.g += (m - s.g) * (dt / (2 + dt));
-    const x = s.lp - s.g;
-    const r = e.rotationRate, spin = r ? Math.hypot(r.alpha || 0, r.beta || 0, r.gamma || 0) : 0;
-    if (s.armed && x > this.sens) {
-      s.armed = false;
-      if (spin > 200) { this.log("twist-ignored"); return; }
-      if (t - s.last < 0.3) return;
-      if (t - s.last > 1.5) s.cands = [];
-      s.last = t; s.cands.push(t);
-      if (s.cands.length === 3) for (let k = 0; k < 3; k++) this.step(); // the rhythm is confirmed: count the first three
-      else if (s.cands.length > 3) this.step();
-    } else if (!s.armed && x < this.sens * 0.4) s.armed = true;
-  }
+  get sens() { return this.det.sens; }
+  set sens(v) { this.det.sens = v; }
   onOrient(e) {
     let h = null;
     if (e.webkitCompassHeading != null) h = e.webkitCompassHeading;
@@ -69,6 +50,7 @@ export class Live {
   // ---- position ----
   seg(s = this.s) {
     const v = this.v;
+    if (this.hold >= 0 && s === this.s) return this.hold;
     let i = 0; while (i < v.length - 2 && v[i + 1].d <= s) i++;
     return i;
   }
@@ -77,7 +59,7 @@ export class Live {
     const a = v[i], b = v[i + 1] || a;
     if (a.floor !== b.floor) {
       const half = (a.d + b.d) / 2;
-      const p = this.s < half ? a : b;
+      const p = this.hold === i || this.s < half ? a : b;
       return { floor: p.floor, x: p.x, y: p.y, i, bearing: this.lastBearing ?? 0 };
     }
     const t = b.d > a.d ? Math.min(1, Math.max(0, (this.s - a.d) / (b.d - a.d))) : 0;

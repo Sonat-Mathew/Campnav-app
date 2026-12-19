@@ -52,3 +52,8 @@ body.viewer { display: flex; flex-direction: column; height: 100vh; height: 100d
 #campusBar { display: flex; align-items: center; gap: 6px; padding: 6px 10px 0; background: #fff; }
 #campusBar b { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .small { font-size: 13px; }
+#gpsBtn { position: absolute; left: 8px; bottom: 8px; z-index: 2; font-size: 20px; width: 44px; height: 44px; border-radius: 50%; box-shadow: 0 1px 4px rgba(0,0,0,.2); }
+#gpsBtn.on { color: #1f5eff; }
+#card { position: absolute; left: 8px; right: 8px; bottom: 60px; background: #fff; border-radius: 12px; padding: 10px 12px; box-shadow: 0 2px 12px rgba(0,0,0,.2); z-index: 3; }
+.gps-acc { fill: rgba(31,94,255,.12); stroke: rgba(31,94,255,.45); stroke-width: calc(1px / var(--k)); }
+.gps-dot { fill: #1f5eff; stroke: #fff; stroke-width: calc(3px / var(--k)); }

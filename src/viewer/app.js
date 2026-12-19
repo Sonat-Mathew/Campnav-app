@@ -4,6 +4,8 @@ import { routeLine, directions, transitionText } from "../core/directions.js";
 import { loadMap } from "./load.js";
 import { Live } from "./live.js";
 import { showHome, bookmarkButton } from "./home.js";
+import { toPx } from "../core/geo.js";
+import { Gps, gpsProblem } from "../ui/gps.js";
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -41,6 +43,7 @@ async function showFloor(fid, fit) {
   if (!fid) return;
   const f = floorOf(fid);
   if (S.floor !== fid) { S.floor = fid; view.setImage(f.url, f.w, f.h); if (fit) view.fit(); }
+  $("#gpsBtn").hidden = !f.geo || !!S.live;
   renderFloors(); draw();
 }
 function renderFloors() {
@@ -105,6 +108,11 @@ function clear() { stopLive(); S.from = S.to = null; update(); }
 function draw() {
   const L = view.layers;
   L.route.innerHTML = ""; L.top.innerHTML = ""; L.overlay.innerHTML = "";
+  const dot = !S.live && S.gpsShow && gpsSpot();
+  if (dot && dot.floor === S.floor) {
+    el("circle", { cx: dot.x, cy: dot.y, r: dot.acc / dot.mpp, class: "gps-acc" }, L.overlay);
+    el("circle", { cx: dot.x, cy: dot.y, r: 7, class: "gps-dot" }, L.overlay).style.r = "calc(7px / var(--k))";
+  }
   if (!S.v) return;
   const done = S.live ? S.live.s : -1;
   // Runs of the route on this floor.
@@ -155,6 +163,7 @@ function openSearch(which) {
   $("#search").hidden = false; $("#q").value = ""; $("#results").innerHTML = "";
   const chips = $("#chips"); chips.innerHTML = "";
   if (which === "to" && S.from) { const b = document.createElement("button"); b.textContent = "Nearest toilet"; b.onclick = nearestToilet; chips.appendChild(b); }
+  if (which === "from" && geoFloor()) { const b = document.createElement("button"); b.textContent = "My location"; b.onclick = myLocation; chips.appendChild(b); }
   setTimeout(() => $("#q").focus(), 50);
   showResults("");
 }
@@ -192,15 +201,17 @@ async function startLive() {
     onHold: i => liveHold(i),
     log: ev => S.logRows.push([Math.round(performance.now()), ev]),
   });
-  S.live = L; S.follow = true; S.logRows = [];
+  S.live = L; S.follow = true; S.logRows = []; S.offWarned = false;
   await L.start();
+  if (S.v.some(x => floorOf(x.floor)?.geo)) startGps();
+  $("#gpsBtn").hidden = true;
   $("#sheet").hidden = true; $("#top").hidden = true; $("#campusBar").hidden = true; $("#banner").hidden = false;
   renderLiveBar(); liveUpdate(L.pos());
   view.onPan = () => { if (S.live) { S.follow = false; $("#recenter").hidden = false; } };
 }
 function stopLive() {
   if (!S.live) return;
-  S.live.stop(); S.live = null; view.t.rot = 0; view.apply(); view.onPan = null;
+  S.live.stop(); S.live = null; view.t.rot = 0; if (!S.gpsShow) stopGps(); $("#gpsBtn").hidden = !floorOf(S.floor)?.geo; view.apply(); view.onPan = null;
   $("#banner").hidden = true; $("#liveBar").hidden = true; $("#top").hidden = false; $("#campusBar").hidden = false; $("#recenter").hidden = true; $("#tools").hidden = true;
   renderSheet(); draw();
 }
@@ -254,6 +265,95 @@ function renderTools() {
   $("#turnMap").onclick = () => { localStorage.setItem("turnMap", localStorage.getItem("turnMap") === "0" ? "1" : "0"); if (localStorage.getItem("turnMap") === "0") { view.t.rot = 0; view.apply(); } renderTools(); };
   $("#dlLog").onclick = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["t_ms,event\n" + S.logRows.map(r => r.join(",")).join("\n")], { type: "text/csv" })); a.download = "livelog.csv"; a.click(); };
 }
+// ---------- GPS (outdoor map only) ----------
+const geoFloor = () => S.map.floors.find(f => f.geo && bOf(f)?.outdoor);
+const gps = new Gps({ onFix: f => onFix(f), onError: e => { if (!gps.fix || Date.now() - gps.fix.t > 30000) locCard(gpsProblem(e)); } });
+function startGps() { if (!gps.on) { S.cardShown = false; gps.start(); } }
+function stopGps() { gps.stop(); }
+// Closest point of a same-floor path edge to (x, y): { x, y, d (m), e }.
+function proj(e, f, x, y) {
+  const a = S.idx.node.get(e.a), b = S.idx.node.get(e.b);
+  if (!a || !b || a.floor !== f.id || b.floor !== f.id) return null;
+  const vx = b.x - a.x, vy = b.y - a.y, L2 = vx * vx + vy * vy || 1;
+  const t = Math.max(0, Math.min(1, ((x - a.x) * vx + (y - a.y) * vy) / L2));
+  const px = a.x + t * vx, py = a.y + t * vy;
+  return { x: px, y: py, d: Math.hypot(px - x, py - y) * f.mpp, e };
+}
+function nearestPath(f, x, y) {
+  let best = null;
+  for (const e of S.map.edges) { if (e.closed) continue; const p = proj(e, f, x, y); if (p && (!best || p.d < best.d)) best = p; }
+  return best;
+}
+// Where to draw the browsing dot. Snaps to a path only when it's clearly the one (strict, as in the old site).
+function gpsSpot() {
+  const fx = gps.fix, f = geoFloor(); if (!fx || !f) return null;
+  const [x, y] = toPx(f.geo, fx.lat, fx.lon), out = { floor: f.id, x, y, acc: fx.acc, mpp: f.mpp };
+  const n = nearestPath(f, x, y);
+  if (!n || fx.acc > 25 || n.d > 15) { S.snapE = null; return out; }
+  const stick = S.snapE && proj(S.snapE, f, x, y);
+  if (stick && stick.d <= 15 && n.d > stick.d - 5) return { ...out, x: stick.x, y: stick.y };
+  let second = Infinity; // the nearest other path whose closest point is more than 6 m from this one
+  for (const e of S.map.edges) {
+    const p = e !== n.e && !e.closed && proj(e, f, x, y);
+    if (p && Math.hypot(p.x - n.x, p.y - n.y) * f.mpp > 6) second = Math.min(second, p.d);
+  }
+  if (second - n.d < 5) { S.snapE = null; return out; }
+  S.snapE = n.e; return { ...out, x: n.x, y: n.y };
+}
+function onFix(fx) {
+  const f = geoFloor(); if (!f) return;
+  const [x, y] = toPx(f.geo, fx.lat, fx.lon), n = nearestPath(f, x, y);
+  if (fx.acc > 1500) locCard(gpsProblem(null, fx));
+  else if (n && n.d > 45 && !S.cardShown && !S.live) locCard("You're not on this campus, so your location isn't shown on the map.");
+  if (S.live) liveFix(fx, f);
+  else if (S.gpsShow) { if (S.gpsCentre && fx.acc <= 60 && n && n.d <= 45) { S.gpsCentre = false; if (S.floor !== f.id) showFloor(f.id); view.centerOn(x, y, Math.max(view.t.k, $("#mapwrap").clientWidth / (90 / f.mpp))); } draw(); }
+}
+function locCard(msg) {
+  if (!msg || S.cardShown) return; S.cardShown = true;
+  const c = $("#card"); c.hidden = false;
+  c.innerHTML = `<div>${esc(msg)}</div><div class="row"><button id="cardRetry">Try again</button><button id="cardClose">Close</button></div>`;
+  $("#cardClose").onclick = () => { c.hidden = true; };
+  $("#cardRetry").onclick = () => { c.hidden = true; stopGps(); startGps(); };
+}
+$("#gpsBtn").onclick = () => {
+  const f = geoFloor();
+  if (S.gpsShow && gps.fix) { S.gpsCentre = true; return onFix(gps.fix); }
+  S.gpsShow = true; S.gpsCentre = true; $("#gpsBtn").classList.add("on"); startGps();
+  if (S.floor !== f.id) showFloor(f.id, true);
+};
+async function myLocation() {
+  const f = geoFloor(); $("#results").innerHTML = '<div class="muted">Finding you…</div>';
+  const fx = await gps.get(10000, 40, 20000);
+  if (!fx) { $("#results").innerHTML = '<div class="muted">No good GPS fix yet. Move into the open, or pick a place.</div>'; return; }
+  const [x, y] = toPx(f.geo, fx.lat, fx.lon), n = nearestPath(f, x, y);
+  if (!n || n.d > 45) { $("#results").innerHTML = '<div class="muted">You\'re not on this campus. Pick a place instead.</div>'; return; }
+  // A temporary point on the nearest path, joined to both ends of it.
+  S.map.nodes = S.map.nodes.filter(m => m.id !== "__me"); S.map.edges = S.map.edges.filter(e => e.a !== "__me");
+  S.map.nodes.push({ id: "__me", floor: f.id, x: n.x, y: n.y, type: "place", name: "My location" });
+  for (const id of [n.e.a, n.e.b]) S.map.edges.push({ id: "__me_" + id, a: "__me", b: id });
+  S.idx = index(S.map); pick("__me");
+}
+// Live mode outdoors: a good fix moves the position along the route; steps fill in between fixes.
+function liveFix(fx, f) {
+  const L = S.live; if (!L || fx.acc > 40 || L.hold >= 0 || L.pos().floor !== f.id) return;
+  const [x, y] = toPx(f.geo, fx.lat, fx.lon), st = stride();
+  let best = null;
+  for (let i = 0; i + 1 < S.v.length; i++) {
+    const a = S.v[i], b = S.v[i + 1];
+    if (a.floor !== f.id || b.floor !== f.id || b.d < L.s - 15 * st || a.d > L.s + 250 * st) continue;
+    const vx = b.x - a.x, vy = b.y - a.y, L2 = vx * vx + vy * vy || 1, t = Math.max(0, Math.min(1, ((x - a.x) * vx + (y - a.y) * vy) / L2));
+    const d = Math.hypot(a.x + t * vx - x, a.y + t * vy - y) * f.mpp;
+    if (!best || d < best.d) best = { d, s: a.d + t * (b.d - a.d) };
+  }
+  if (!best) return;
+  S.logRows.push([Math.round(performance.now()), `gps ${fx.acc.toFixed(0)} ${best.d.toFixed(0)}`]);
+  if (best.d > 30) { if (!S.offWarned) { S.offWarned = true; toast("GPS puts you away from the route.", 4000); } return; }
+  // Near a building entrance (within 15 m) the route waits for the tap.
+  const k = S.v.findIndex((x, i) => i >= L.seg() && L.needsTap(i) && !L.passed.has(i));
+  if (k >= 0 && S.v[k].floor === f.id && S.v[k].d - best.s <= 15) best.s = Math.max(best.s, S.v[k].d + 0.01);
+  if (best.s > L.s) L.advance(best.s - L.s); else L.setS(best.s);
+}
+
 // Drop a map file (or an old Campnav site folder) on the viewer to open it.
 addEventListener("dragover", e => e.preventDefault());
 addEventListener("drop", async e => {

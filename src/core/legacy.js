@@ -1,5 +1,6 @@
 // Convert the original Campnav site data (data/graph.json + data/outdoor.json, distances in steps) to campnav-map/1.
 import { FORMAT, uid } from "./map.js";
+import { fromLegacyGeo } from "./geo.js";
 
 export const LEGACY_STRIDE = 0.7; // metres per step used to turn the measured step counts into metres
 
@@ -20,7 +21,7 @@ export function fromLegacy(graph, outdoor, name = "Campus") {
     m.floors.push({
       id: f.id, building: building(f.block, out), name: f.label || f.name, level: out ? 0 : level(f.id),
       w: f.w, h: f.h, mpp: f.scale * S, est: !!f.est, scaleSource: "Campnav steps", up: f.up ?? null,
-      imageFile: f.image, ...(f.geo ? { geo: f.geo } : {}),
+      imageFile: f.image, ...(f.geo ? { geo: fromLegacyGeo(f.geo) } : {}),
     });
   }
   const scale = new Map(floors.map(f => [f.id, f.scale]));

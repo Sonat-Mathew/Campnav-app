@@ -3,7 +3,9 @@
 Turn a campus's floor-plan PDFs into a navigable indoor map, then publish it for students and visitors.
 
 - **Studio** (`studio.html`): an admin uploads vector floor-plan PDFs. The app drafts each floor (rooms, corridors, doors, stairs), links stairs between floors, and flags problems. The admin fixes the draft with the editor tools, sets the scale and opens it in the viewer.
-- **Viewer** (`index.html`): search for rooms, get a route across floors and buildings with step counts and directions, and follow it in live mode (step counting and compass, a tap at stairs).
+- **Outdoor map** (studio, "Add outdoor map"): the campus site map as an image or PDF. GPS pins (stand on the spot and use the phone's location, or paste coordinates) line it up with GPS by a straight fit; each pin shows its error. Paths are drawn by hand or walked with GPS ("Walk a path"), and joined to each building's entrance with Link.
+- **Walking surveys** (studio, "Measure by walking"): pick two points, walk between them; the step count either sets the route's real length or calibrates your step length.
+- **Viewer** (`index.html`): search for rooms, get a route across floors and buildings with step counts and directions, and follow it in live mode (step counting and compass indoors, GPS outdoors, a tap at stairs and entrances). Outdoors there is a GPS dot and a "My location" start.
 
 - **Directory** (`index.html` with no map open): search published campuses, bookmark them, open one (`index.html?c=<link name>`). Maps opened once keep working offline.
 - **Super-admin** (`admin.html`): approve admin requests, take maps down.
@@ -38,7 +40,7 @@ PLANS_DIR=/path/to/pdfs npm test   # also runs the draft pipeline on real plans
 
 ## Map format
 
-`campnav-map/1`: `buildings`, `floors` (`w`, `h` in image pixels, `mpp` metres per pixel, `level`), `nodes` (`type`: room, toilet, entrance, stairs, lift, place, passage), `edges` (`kind`: stairs, lift, bridge, steps; optional `len` in metres and `closed`). See `src/core/map.js`.
+`campnav-map/1`: `buildings` (`outdoor` for the site map), `floors` (`w`, `h` in image pixels, `mpp` metres per pixel, `level`, `up` compass heading of the image top, `geo` GPS fit), `nodes` (`type`: room, toilet, entrance, stairs, lift, place, passage), `edges` (`kind`: stairs, lift, bridge, steps, entrance; optional `len` in metres and `closed`). See `src/core/map.js` and `src/core/geo.js`.
 
 ## Licence
 

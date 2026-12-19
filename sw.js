@@ -1,7 +1,7 @@
 // Offline support: app files network-first (fresh when online, cached for offline); floor images cache-first.
-const APP = "campnav-app-v2", IMG = "campnav-images";
+const APP = "campnav-app-v3", IMG = "campnav-images";
 const SHELL = ["./", "index.html", "src/ui/style.css", "src/viewer/viewer.css", "src/viewer/app.js", "src/viewer/load.js", "src/viewer/live.js", "src/viewer/home.js",
-  "src/ui/mapview.js", "src/ui/account.js", "src/core/map.js", "src/core/directions.js", "src/cloud.js", "src/config.js", "src/studio/store.js", "vendor/supabase.js"];
+  "src/ui/mapview.js", "src/ui/account.js", "src/ui/gps.js", "src/ui/steps.js", "src/core/map.js", "src/core/geo.js", "src/core/directions.js", "src/cloud.js", "src/config.js", "src/studio/store.js", "vendor/supabase.js"];
 
 self.addEventListener("install", e => { e.waitUntil(caches.open(APP).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith("campnav-app-") && k !== APP).map(k => caches.delete(k)))).then(() => self.clients.claim())); });

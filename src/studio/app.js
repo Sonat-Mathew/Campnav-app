@@ -1,5 +1,9 @@
 import { MapView, el } from "../ui/mapview.js";
-import { emptyMap, uid, index, checks, nodeLabel, edgeLength } from "../core/map.js";
+import { emptyMap, uid, index, checks, nodeLabel, edgeLength, route } from "../core/map.js";
+import { fitGeo, toPx } from "../core/geo.js";
+import { simplify } from "../pipeline/raster.js";
+import { Gps, gpsProblem } from "../ui/gps.js";
+import { StepDetector } from "../ui/steps.js";
 import { pickScale } from "../pipeline/index.js";
 import { matchVertical } from "../pipeline/link.js";
 import * as store from "./store.js";
@@ -21,6 +25,9 @@ const TOOLS = [
   ["link", "Link", "Tap two points to join them. Change floor between taps to link stairs, lifts or bridges."],
   ["delete", "Delete", "Tap a point or line to delete it."],
   ["scale", "Set scale", "Tap both ends of something whose real length you know."],
+  ["pin", "GPS pin", "Outdoor map: tap a spot you can stand on (a gate, a corner), then give its GPS position. 3 or more pins line the map up with GPS."],
+  ["record", "Walk a path (GPS)", "Outdoor map: press Start and walk the path. Points are added as you go and joined to nearby paths."],
+  ["measure", "Measure by walking", "Tap the start point, then the end point. Then walk it and count the steps."],
 ];
 
 function toast(msg, ms = 2500) { const t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), ms); }
@@ -122,7 +129,7 @@ function renderTools() {
   const fit = document.createElement("button"); fit.textContent = "Fit"; fit.onclick = () => view.fit(); box.appendChild(fit);
   hint();
 }
-function setTool(id) { S.tool = id; S.pending = null; renderTools(); render(); }
+function setTool(id) { if (S.rec?.on && id !== "record") stopRecord(false); S.tool = id; S.pending = null; renderTools(); render(); surveyPanel(); }
 function hint(msg) { $("#hint").textContent = msg || TOOLS.find(t => t[0] === S.tool)?.[2] || ""; }
 
 // ---------- drawing ----------
@@ -160,6 +167,14 @@ function render() {
   for (const i of allIssues()) if (i.floor === f.id && i.x != null) { const s = 9; el("rect", { x: i.x - s, y: i.y - s, width: 2 * s, height: 2 * s }, L.overlay); }
   if (S.pending?.from) { const a = nodes.get(S.pending.from); if (a && a.floor === f.id && S.pending.cursor) el("line", { x1: a.x, y1: a.y, x2: S.pending.cursor[0], y2: S.pending.cursor[1] }, L.overlay); }
   if (S.pending?.p1) el("circle", { cx: S.pending.p1[0], cy: S.pending.p1[1], r: 5, fill: "#1f5eff" }, L.overlay);
+  for (const p of f.pins || []) {
+    const g = el("g", { class: "gpin" }, L.overlay);
+    el("circle", { cx: p.x, cy: p.y, r: 7, class: p.err > 10 ? "bad" : "" }, g).style.r = "calc(7px / var(--k))";
+    if (p.err != null) { const t = el("text", { x: p.x + 9 / view.t.k, y: p.y + 4 / view.t.k }, g); t.textContent = `${p.err.toFixed(1)} m`; }
+  }
+  if (S.rec?.pts.length) el("polyline", { points: S.rec.pts.map(q => q.join(",")).join(" "), class: "rec" }, L.overlay);
+  if (S.rec?.dot && f.geo) { const [x, y] = toPx(f.geo, S.rec.dot.lat, S.rec.dot.lon); el("circle", { cx: x, cy: y, r: S.rec.dot.acc / (f.mpp || 1), class: "acc" }, L.overlay); el("circle", { cx: x, cy: y, r: 6, class: "me" }, L.overlay).style.r = "calc(6px / var(--k))"; }
+  if (S.meas?.r) for (const e of S.meas.r.edges) { const a = nodes.get(e.a), b = nodes.get(e.b); if (a.floor === f.id && b.floor === f.id) el("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: "meas" }, L.overlay); }
   if (S.flash) el("circle", { cx: S.flash[0], cy: S.flash[1], r: 22, fill: "none", stroke: "#e6007e", "stroke-width": 4 }, L.overlay);
   renderProps();
 }
@@ -247,7 +262,8 @@ view.onTap = (p) => {
       if (!n) { hint("Tap a point, not empty space."); return; }
       if (!S.pending?.from) { S.pending = { from: n.id }; hint("Now tap the other end. You can switch floor first."); render(); return; }
       const a = S.map.nodes.find(x => x.id === S.pending.from);
-      const kind = a.floor === n.floor ? undefined : (a.type === "lift" || n.type === "lift") ? "lift" : (a.type === "stairs" || n.type === "stairs") ? "stairs" : "bridge";
+      const outdoorFloor = fid => S.map.buildings.find(b => b.id === S.map.floors.find(f => f.id === fid)?.building)?.outdoor;
+      const kind = a.floor === n.floor ? undefined : (outdoorFloor(a.floor) || outdoorFloor(n.floor)) ? "entrance" : (a.type === "lift" || n.type === "lift") ? "lift" : (a.type === "stairs" || n.type === "stairs") ? "stairs" : "bridge";
       const e = addEdge(a.id, n.id, kind ? { kind } : {});
       S.pending = null; S.sel = e ? { type: "edge", id: e.id } : null; hint(); changed(); break;
     }
@@ -255,6 +271,20 @@ view.onTap = (p) => {
       if (n) { deleteNode(n.id); changed(); break; }
       const h = edgeAt(p); if (h) { S.map.edges = S.map.edges.filter(e => e !== h.e); changed(); }
       break;
+    }
+    case "pin": {
+      const f = curFloor();
+      if (!isOutdoor(f)) { hint("GPS pins go on the outdoor map. Add one with \"Add outdoor map\"."); return; }
+      const tol = 12 / view.t.k, old = (f.pins || []).find(q => Math.hypot(q.x - p[0], q.y - p[1]) < tol);
+      pinDialog(f, old || { id: uid("p_"), x: +p[0].toFixed(1), y: +p[1].toFixed(1) }, !old);
+      break;
+    }
+    case "measure": {
+      if (!n) { hint("Tap a point on the map's paths."); return; }
+      if (!S.meas?.a || S.meas.r) { S.meas = { a: n.id }; hint("Now tap the end point. You can change floor first."); render(); return; }
+      const r = route(S.map, S.meas.a, n.id);
+      if (!r) { S.meas = null; hint("Those two points aren't joined."); render(); return; }
+      S.meas.b = n.id; S.meas.r = r; render(); surveyPanel(); break;
     }
     case "scale": {
       if (!S.pending?.p1) { S.pending = { p1: p }; hint("Now tap the other end."); render(); return; }
@@ -355,6 +385,13 @@ function renderProps() {
     const p = document.createElement("p"); p.className = "muted";
     p.textContent = f.mpp ? `Scale: ${(f.mpp * 100).toFixed(2)} cm per pixel (${f.est ? "estimated, " : ""}${f.scaleSource || ""}). Floor is about ${(f.w * f.mpp).toFixed(0)} × ${(f.h * f.mpp).toFixed(0)} m.` : "Scale not set.";
     P.append(p);
+    if (isOutdoor(f)) {
+      const g = document.createElement("p"); g.className = "muted";
+      const errs = (f.pins || []).map(q => q.err).filter(x => x != null).sort((a, b) => a - b);
+      g.textContent = errs.length ? `Lined up with GPS from ${errs.length} pins. Typical error ${errs[errs.length >> 1].toFixed(1)} m, worst ${errs[errs.length - 1].toFixed(1)} m. A pin over 10 m off is red: check where it was placed.`
+        : f.geo ? "Lined up with GPS from imported data. Adding 3 or more pins replaces it." : `Not lined up with GPS yet: ${(f.pins || []).length} of 3 pins placed. Use the GPS pin tool.`;
+      P.append(g);
+    }
     const row = document.createElement("div"); row.className = "row";
     row.innerHTML = '<button id="measure">Set scale by measuring</button><button class="danger" id="delF">Delete floor</button>';
     row.querySelector("#measure").onclick = () => setTool("scale");
@@ -375,9 +412,157 @@ function renderProps() {
 function floorLabel(fid) { const f = S.map.floors.find(f => f.id === fid); const b = f && S.map.buildings.find(b => b.id === f.building); return f ? `${b?.name || ""} ${f.name}` : "?"; }
 function describe(nid) { const n = S.map.nodes.find(n => n.id === nid); return n ? `${n.type === "passage" ? "corridor" : nodeLabel(n)} (${floorLabel(n.floor)})` : "?"; }
 
+// ---------- outdoor map and surveys ----------
+const curFloor = () => S.map.floors.find(f => f.id === S.floor);
+const isOutdoor = f => !!f && !!S.map.buildings.find(b => b.id === f.building)?.outdoor;
+$("#addOutdoor").onclick = () => {
+  if (S.map.buildings.some(b => b.outdoor)) return toast("This campus already has an outdoor map. Delete the Outdoors building first to replace it.", 4000);
+  $("#outdoorInput").click();
+};
+$("#outdoorInput").onchange = async ev => {
+  const file = ev.target.files[0]; ev.target.value = ""; if (!file) return;
+  try {
+    let blob = file;
+    if (/pdf/i.test(file.type) || /\.pdf$/i.test(file.name)) blob = new Blob([await runWorker(file, 4000)], { type: "image/png" });
+    let bmp = await createImageBitmap(blob);
+    if (Math.max(bmp.width, bmp.height) > 4096 || !/^image\/(png|jpeg|webp)$/.test(blob.type)) {
+      const k = Math.min(1, 4096 / Math.max(bmp.width, bmp.height)), c = document.createElement("canvas");
+      c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+      c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+      blob = await new Promise(r => c.toBlob(r, "image/jpeg", 0.88)); bmp = await createImageBitmap(blob);
+    }
+    const b = { id: uid("b_"), name: "Outdoors", outdoor: true }, fid = uid("f_");
+    S.map.buildings.push(b);
+    S.map.floors.push({ id: fid, building: b.id, name: "Campus grounds", level: 0, w: bmp.width, h: bmp.height, mpp: null, est: true, pins: [] });
+    await store.put("images", fid, blob);
+    $("#saved").textContent = "";
+    await showFloor(fid, true); changed(); setTool("pin");
+    toast("Outdoor map added. Place 3 or more GPS pins, then draw or walk the paths and link them to each building's entrance.", 6000);
+  } catch (err) { toast("Couldn't read that map: " + err.message, 5000); }
+};
+
+function refit(f) {
+  const r = fitGeo(f.pins || []);
+  for (const q of f.pins || []) delete q.err;
+  if (!r) return;
+  f.geo = r.geo; f.mpp = r.mpp; f.up = Math.round(r.up) % 360; f.est = false; f.scaleSource = "GPS fit";
+  f.pins.forEach((q, i) => { q.err = +r.err[i].toFixed(1); });
+}
+function pinDialog(f, pin, isNew) {
+  const d = document.createElement("dialog"); d.className = "acct";
+  d.innerHTML = `<form><h2>GPS pin</h2>
+    <p class="muted">Stand on this exact spot and press "Use my location", or paste its position from Google Maps (long-press the spot there, then copy the numbers).</p>
+    <div class="row"><button type="button" class="here">Use my location</button><span class="st muted"></span></div>
+    <label class="f">Latitude, longitude</label><input name="ll" placeholder="9.95123, 76.62987" value="${pin.lat != null ? `${pin.lat}, ${pin.lon}` : ""}">
+    <div class="row"><button class="primary" type="submit">Save pin</button>${isNew ? "" : '<button type="button" class="danger del">Delete pin</button>'}<button type="button" class="cancel">Cancel</button></div></form>`;
+  const st = d.querySelector(".st"), close = () => { gps.stop(); d.close(); d.remove(); };
+  let acc = null;
+  const gps = new Gps({ onError: e => { st.textContent = gpsProblem(e); } });
+  d.querySelector(".here").onclick = () => {
+    // Average 15 s of fixes, weighted by accuracy, ignoring poor ones.
+    const got = []; st.textContent = "Getting your location…";
+    gps.onFix = fx => { if (fx.acc <= 25) got.push(fx); st.textContent = `${got.length} good readings, latest ±${Math.round(fx.acc)} m`; };
+    gps.start();
+    setTimeout(() => {
+      gps.stop(); if (!got.length) { st.textContent = "No reading better than 25 m. Move into the open and try again."; return; }
+      let w = 0, la = 0, lo = 0; for (const x of got) { const k = 1 / (x.acc * x.acc); w += k; la += x.lat * k; lo += x.lon * k; }
+      acc = Math.min(...got.map(x => x.acc));
+      d.querySelector("[name=ll]").value = `${(la / w).toFixed(7)}, ${(lo / w).toFixed(7)}`;
+      st.textContent = `Done: ${got.length} readings, best ±${Math.round(acc)} m.`;
+    }, 15000);
+  };
+  d.querySelector(".cancel").onclick = close;
+  d.querySelector(".del")?.addEventListener("click", () => { f.pins = f.pins.filter(q => q.id !== pin.id); refit(f); close(); changed(); });
+  d.querySelector("form").onsubmit = e => {
+    e.preventDefault();
+    const m = d.querySelector("[name=ll]").value.match(/(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)/);
+    if (!m || Math.abs(+m[1]) > 90 || Math.abs(+m[2]) > 180) { st.textContent = "Enter latitude and longitude as two numbers, like 9.95123, 76.62987."; return; }
+    pin.lat = +m[1]; pin.lon = +m[2]; if (acc != null) pin.acc = Math.round(acc);
+    f.pins ||= []; if (isNew) f.pins.push(pin);
+    refit(f); close(); changed();
+    const n = f.pins.length; toast(n < 3 ? `${n} of 3 pins placed.` : `Lined up with GPS from ${n} pins.`);
+  };
+  document.body.appendChild(d); d.showModal();
+}
+
+// Floating panel for the walking surveys.
+function surveyPanel() {
+  const box = $("#survey"), f = curFloor();
+  box.hidden = !(S.tool === "record" || (S.tool === "measure" && S.meas?.r));
+  if (box.hidden) return;
+  if (S.tool === "record") {
+    if (!isOutdoor(f) || !f.geo) { box.innerHTML = '<span class="muted">Line the outdoor map up with 3 GPS pins first.</span>'; return; }
+    const R = S.rec;
+    box.innerHTML = R?.on ? `<span>${R.pts.length} points${R.dot ? ` · ±${Math.round(R.dot.acc)} m` : " · waiting for GPS"}</span><button class="primary" id="recStop">Finish path</button><button id="recDrop">Discard</button>`
+      : '<button class="primary" id="recStart">Start walking</button><span class="muted">Readings worse than ±20 m are skipped.</span>';
+    $("#recStart")?.addEventListener("click", startRecord);
+    $("#recStop")?.addEventListener("click", () => stopRecord(true));
+    $("#recDrop")?.addEventListener("click", () => stopRecord(false));
+    return;
+  }
+  const M = S.meas, est = M.r.length;
+  if (M.result) {
+    box.innerHTML = `<span>${M.result} steps; the map says ${est.toFixed(1)} m.</span>
+      <button class="primary" id="mWalk">Set the route to ${(M.result * myStride()).toFixed(1)} m (my step ${myStride()} m)</button>
+      <button id="mStride">Keep the map, set my step to ${(est / M.result).toFixed(2)} m</button><button id="mCancel">Discard</button>`;
+    $("#mWalk").onclick = () => applyMeasure(true); $("#mStride").onclick = () => applyMeasure(false);
+    $("#mCancel").onclick = () => { S.meas = null; render(); surveyPanel(); };
+    return;
+  }
+  box.innerHTML = `<span>${esc(describe(M.a))} → ${esc(describe(M.b))}: ${est.toFixed(1)} m on the map.</span>
+    ${M.det ? `<b>${M.steps} steps</b><button class="primary" id="mStop">I'm there</button>` : '<button class="primary" id="mGo">Start walking</button><button id="mType">Type a step count</button>'}
+    <button id="mCancel">Cancel</button>`;
+  $("#mGo")?.addEventListener("click", async () => { M.steps = 0; M.det = new StepDetector({ onStep: k => { M.steps += k; surveyPanel(); } }); await M.det.start(); surveyPanel(); });
+  $("#mStop")?.addEventListener("click", () => { M.det.stop(); M.det = null; finishMeasure(M.steps); });
+  $("#mType")?.addEventListener("click", () => { const k = parseInt(prompt("Steps counted from start to end:", "")); if (k > 0) finishMeasure(k); });
+  $("#mCancel")?.addEventListener("click", () => { M.det?.stop(); S.meas = null; render(); surveyPanel(); });
+}
+const myStride = () => parseFloat(localStorage.getItem("stride")) || S.map.stride || 0.7;
+function finishMeasure(steps) { S.meas.result = steps; surveyPanel(); }
+function applyMeasure(useWalk) {
+  const M = S.meas, steps = M.result, stride = myStride();
+  if (useWalk) {
+    const idx = index(S.map), same = M.r.edges.filter(e => idx.node.get(e.a).floor === idx.node.get(e.b).floor);
+    const fixed = M.r.edges.filter(e => !same.includes(e)).reduce((s, e) => s + edgeLength(e, idx.node, idx.floor), 0);
+    const geom = same.reduce((s, e) => s + edgeLength(e, idx.node, idx.floor), 0);
+    const k = geom ? Math.max(0, steps * stride - fixed) / geom : 0;
+    for (const e of same) { e.len = +(edgeLength(e, idx.node, idx.floor) * k).toFixed(2); e.measured = 1; delete e.est; delete e.guess; }
+    toast(`${same.length} links set from your walk.`); changed();
+  } else { localStorage.setItem("stride", (M.r.length / steps).toFixed(3)); toast(`Your step length is now ${(M.r.length / steps).toFixed(2)} m on this device.`); }
+  S.meas = null; render(); surveyPanel();
+}
+function startRecord() {
+  const f = curFloor();
+  S.rec = { on: true, pts: [], dot: null, floor: f.id };
+  S.rec.gps = new Gps({
+    onFix: fx => {
+      const R = S.rec; if (!R?.on) return;
+      R.dot = fx;
+      if (fx.acc <= 20) { const q = toPx(f.geo, fx.lat, fx.lon), last = R.pts[R.pts.length - 1]; if (!last || Math.hypot(q[0] - last[0], q[1] - last[1]) * f.mpp >= 3) R.pts.push(q); }
+      render(); surveyPanel();
+    },
+    onError: e => { const fx = S.rec?.gps.fix; if (!fx || Date.now() - fx.t > 30000) toast(gpsProblem(e), 5000); },
+  });
+  S.rec.gps.start(); surveyPanel();
+}
+function stopRecord(keep) {
+  const R = S.rec; if (!R) return;
+  R.gps.stop(); R.on = false; S.rec = null;
+  const f = S.map.floors.find(x => x.id === R.floor);
+  if (keep && R.pts.length >= 2) {
+    const pts = simplify(R.pts, 1.5 / f.mpp), tol = 6 / f.mpp, prevFloor = S.floor;
+    S.floor = f.id;
+    const end = q => { const n = nodeAt(q, f.id, tol * view.t.k); if (n) return n; const h = edgeAt(q, tol * view.t.k); return h ? splitEdge(h) : addNode(q, "passage"); };
+    let prev = end(pts[0]);
+    for (let i = 1; i < pts.length; i++) { const n = i === pts.length - 1 ? end(pts[i]) : addNode(pts[i], "passage"); addEdge(prev.id, n.id); prev = n; }
+    S.floor = prevFloor; toast(`Path added: ${pts.length} points.`); changed();
+  } else render();
+  surveyPanel();
+}
+
 // ---------- PDF import ----------
 let worker, workerReady, jobs = new Map();
-function runWorker(file) {
+function runWorker(file, render) {
   if (!worker) {
     worker = new Worker(new URL("../worker/draft-worker.js", import.meta.url), { type: "module" });
     workerReady = new Promise((ok, fail) => {
@@ -386,7 +571,7 @@ function runWorker(file) {
         if (ev.data.ready) return ok();
         const j = jobs.get(ev.data.id); if (!j) return;
         if (ev.data.progress) return j.progress(ev.data.progress);
-        jobs.delete(ev.data.id); ev.data.error ? j.rej(new Error(ev.data.error)) : j.res(ev.data.floors);
+        jobs.delete(ev.data.id); ev.data.error ? j.rej(new Error(ev.data.error)) : j.res(ev.data.floors ?? ev.data.png);
       };
     });
   }
@@ -395,7 +580,7 @@ function runWorker(file) {
     try { await workerReady; } catch (err) { return rej(err); }
     const id = uid(); const bytes = await file.arrayBuffer();
     jobs.set(id, { res, rej, progress: ([i, n]) => { $("#saved").textContent = `Reading ${file.name}: page ${i + 1} of ${n}…`; } });
-    worker.postMessage({ id, bytes, name: file.name }, [bytes]);
+    worker.postMessage({ id, bytes, name: file.name, render }, [bytes]);
   });
 }
 $("#addPdf").onclick = () => $("#pdfInput").click();
@@ -601,7 +786,7 @@ $("#publish").onclick = async () => {
   try {
     await syncDraft();
     const { cloud: c, issues, id, ...pub } = JSON.parse(JSON.stringify(S.map));
-    for (const f of pub.floors) delete f.source;
+    for (const f of pub.floors) { delete f.source; delete f.pins; }
     const v = await cloud.publish(c.campusId, pub, note || null);
     const link = new URL(`index.html?c=${c.slug}`, location.href).href;
     $("#saved").innerHTML = `Published version ${v}: <a href="${link}" target="_blank">${esc(link)}</a>`;
