@@ -2,6 +2,7 @@
 // Compass turns snap the position to route corners. Stairs and lifts wait for a tap.
 import { bearing, angleDiff } from "../core/directions.js";
 import { StepDetector } from "../ui/steps.js";
+import { native } from "../ui/native.js";
 
 export class Live {
   constructor({ v, stride, floorUp, onUpdate, onHold, log }) {
@@ -19,6 +20,7 @@ export class Live {
     try { if (typeof DeviceOrientationEvent?.requestPermission === "function") await DeviceOrientationEvent.requestPermission(); } catch {}
     if ("ondeviceorientationabsolute" in window) addEventListener("deviceorientationabsolute", this._orient);
     else addEventListener("deviceorientation", this._orient);
+    native?.keepAwake(true);
     try { this.wake = await navigator.wakeLock?.request("screen"); } catch {}
     this._vis = async () => { if (document.visibilityState === "visible" && this.wake?.released !== false) { try { this.wake = await navigator.wakeLock?.request("screen"); } catch {} } };
     document.addEventListener("visibilitychange", this._vis);
@@ -32,6 +34,7 @@ export class Live {
     document.removeEventListener("visibilitychange", this._vis);
     clearInterval(this.timer);
     try { this.wake?.release(); } catch {}
+    native?.keepAwake(false);
   }
 
   // ---- sensors ----

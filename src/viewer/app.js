@@ -6,6 +6,8 @@ import { Live } from "./live.js";
 import { showHome, bookmarkButton } from "./home.js";
 import { toPx } from "../core/geo.js";
 import { Gps, gpsProblem } from "../ui/gps.js";
+import { phoneStepSensor } from "../ui/steps.js";
+import { WifiScanner, wifiAvailable, locate } from "../ui/wifi.js";
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -163,6 +165,7 @@ function openSearch(which) {
   $("#search").hidden = false; $("#q").value = ""; $("#results").innerHTML = "";
   const chips = $("#chips"); chips.innerHTML = "";
   if (which === "to" && S.from) { const b = document.createElement("button"); b.textContent = "Nearest toilet"; b.onclick = nearestToilet; chips.appendChild(b); }
+  if (which === "from" && wifiAvailable() && S.map.wifi?.length) { const b = document.createElement("button"); b.textContent = "Find me (WiFi)"; b.onclick = wifiLocation; chips.appendChild(b); }
   if (which === "from" && geoFloor()) { const b = document.createElement("button"); b.textContent = "My location"; b.onclick = myLocation; chips.appendChild(b); }
   setTimeout(() => $("#q").focus(), 50);
   showResults("");
@@ -255,6 +258,7 @@ function renderTools() {
   const t = $("#tools"), L = S.live; if (!L || t.hidden) return;
   t.innerHTML = `<div class="row"><b>Sensor tools</b><span class="grow"></span><button id="closeTools">Close</button></div>
     <div class="muted">Heading ${L.heading == null ? "none" : Math.round(L.heading) + "°"} · direction ${L.offset != null || floorOf(L.pos().floor)?.up != null ? "known" : "learning"}</div>
+    ${phoneStepSensor() ? `<div class="row">Steps from: ${L.det.source === "phone" ? "phone's step sensor" : "accelerometer"} <button id="stepSrc">Use ${localStorage.getItem("stepSource") === "accel" ? "step sensor" : "accelerometer"} next time</button></div>` : ""}
     <label class="row">Step sensitivity <input id="sens" type="range" min="0.4" max="3" step="0.1" value="${L.sens}"> <span id="sensV">${L.sens}</span></label>
     <label class="row">Step length (m) <input id="stride" type="number" step="0.01" min="0.3" max="1.2" value="${stride()}" style="width:80px"></label>
     <div class="row"><button id="addStep">Add a step</button><button id="turnMap">Turn map: ${localStorage.getItem("turnMap") === "0" ? "off" : "on"}</button><button id="dlLog">Download log</button></div>`;
@@ -262,6 +266,7 @@ function renderTools() {
   $("#sens").oninput = e => { L.sens = +e.target.value; $("#sensV").textContent = L.sens; localStorage.setItem("stepSens", L.sens); };
   $("#stride").onchange = e => { const v = parseFloat(e.target.value); if (v > 0.2 && v < 1.5) { localStorage.setItem("stride", v); L.stride = v; } };
   $("#addStep").onclick = () => L.step();
+  $("#stepSrc")?.addEventListener("click", () => { localStorage.setItem("stepSource", localStorage.getItem("stepSource") === "accel" ? "phone" : "accel"); renderTools(); });
   $("#turnMap").onclick = () => { localStorage.setItem("turnMap", localStorage.getItem("turnMap") === "0" ? "1" : "0"); if (localStorage.getItem("turnMap") === "0") { view.t.rot = 0; view.apply(); } renderTools(); };
   $("#dlLog").onclick = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["t_ms,event\n" + S.logRows.map(r => r.join(",")).join("\n")], { type: "text/csv" })); a.download = "livelog.csv"; a.click(); };
 }
@@ -327,11 +332,31 @@ async function myLocation() {
   if (!fx) { $("#results").innerHTML = '<div class="muted">No good GPS fix yet. Move into the open, or pick a place.</div>'; return; }
   const [x, y] = toPx(f.geo, fx.lat, fx.lon), n = nearestPath(f, x, y);
   if (!n || n.d > 45) { $("#results").innerHTML = '<div class="muted">You\'re not on this campus. Pick a place instead.</div>'; return; }
-  // A temporary point on the nearest path, joined to both ends of it.
+  placeMe(f, n);
+}
+// A temporary start point on the nearest path, joined to both ends of it.
+function placeMe(f, n) {
   S.map.nodes = S.map.nodes.filter(m => m.id !== "__me"); S.map.edges = S.map.edges.filter(e => e.a !== "__me");
   S.map.nodes.push({ id: "__me", floor: f.id, x: n.x, y: n.y, type: "place", name: "My location" });
   for (const id of [n.e.a, n.e.b]) S.map.edges.push({ id: "__me_" + id, a: "__me", b: id });
   S.idx = index(S.map); pick("__me");
+}
+// WiFi (Android app): match a scan against the admin's survey points.
+function wifiLocation() {
+  const box = $("#results"); box.innerHTML = '<div class="muted">Scanning WiFi… keep still for a few seconds.</div>';
+  let done = false, tries = 0;
+  const sc = new WifiScanner(scan => {
+    if (done) return;
+    const ap = {}; for (const r of scan) ap[r.b] = r.l;
+    const g = locate(S.map.wifi, ap); tries++;
+    if (!g && tries < 3) return;
+    done = true; sc.stop(); clearTimeout(tm);
+    const f = g && floorOf(g.floor), n = f && nearestPath(f, g.x, g.y);
+    if (!n) { box.innerHTML = '<div class="muted">This spot doesn\'t match the WiFi survey. Pick a place instead.</div>'; return; }
+    placeMe(f, n); toast(`WiFi puts you on ${bOf(f)?.name || ""} ${f.name.toLowerCase()}. Check the start point.`, 4000);
+  });
+  if (!sc.start()) { box.innerHTML = '<div class="muted">Allow location for Campnav (Android needs it for WiFi scans), then try again.</div>'; return; }
+  const tm = setTimeout(() => { if (!done) { done = true; sc.stop(); box.innerHTML = '<div class="muted">No WiFi results. Turn on WiFi and location, then try again.</div>'; } }, 15000);
 }
 // Live mode outdoors: a good fix moves the position along the route; steps fill in between fixes.
 function liveFix(fx, f) {

@@ -14,6 +14,14 @@ PDF processing and routing run in the browser. Accounts, drafts, published versi
 
 The studio's Import (or dropping files on the studio or viewer) also takes an original Campnav site: `graph.json`, `outdoor.json` and the floor images. Step counts are kept: lengths are stored as steps × 0.7 m and the viewer's default step length is 0.7 m.
 
+## Android app
+
+`android/` is a small app that opens the site in a WebView and adds what a web page can't do: the phone's hardware step sensor (live mode and walking surveys), WiFi scans, and keeping the screen on. Each push that changes `android/` builds an APK and publishes it as a GitHub release (`.github/workflows/android.yml`); the latest is always at `releases/latest/download/Campnav.apk`.
+
+Releases are signed with the key in the `ANDROID_KEYSTORE_B64` and `ANDROID_KEYSTORE_PASSWORD` repository secrets (a PKCS12 keystore, alias `campnav`). Without them each build gets a throwaway key and installing a newer build needs an uninstall first.
+
+**WiFi positioning** (app only): in the studio, "WiFi survey" records the access points heard at a spot (stand still, about 3 scans). Survey every 5 to 10 m. In the viewer, "Find me (WiFi)" picks the start point from the nearest survey spots. Android allows 4 WiFi scans per 2 minutes; turn off "Wi-Fi scan throttling" in Developer options while surveying. Survey points store access point MAC addresses and signal levels in the published map.
+
 ## Run locally
 
 ```

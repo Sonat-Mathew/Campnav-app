@@ -4,6 +4,7 @@ import { fitGeo, toPx } from "../core/geo.js";
 import { simplify } from "../pipeline/raster.js";
 import { Gps, gpsProblem } from "../ui/gps.js";
 import { StepDetector } from "../ui/steps.js";
+import { WifiScanner, wifiAvailable, fingerprint } from "../ui/wifi.js";
 import { pickScale } from "../pipeline/index.js";
 import { matchVertical } from "../pipeline/link.js";
 import * as store from "./store.js";
@@ -28,6 +29,7 @@ const TOOLS = [
   ["pin", "GPS pin", "Outdoor map: tap a spot you can stand on (a gate, a corner), then give its GPS position. 3 or more pins line the map up with GPS."],
   ["record", "Walk a path (GPS)", "Outdoor map: press Start and walk the path. Points are added as you go and joined to nearby paths."],
   ["measure", "Measure by walking", "Tap the start point, then the end point. Then walk it and count the steps."],
+  ["wifi", "WiFi survey", "Android app only. Stand still on a spot, tap it, and wait for the scans. Do this every 5–10 m along corridors. Tap a blue square to delete it."],
 ];
 
 function toast(msg, ms = 2500) { const t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), ms); }
@@ -129,7 +131,7 @@ function renderTools() {
   const fit = document.createElement("button"); fit.textContent = "Fit"; fit.onclick = () => view.fit(); box.appendChild(fit);
   hint();
 }
-function setTool(id) { if (S.rec?.on && id !== "record") stopRecord(false); S.tool = id; S.pending = null; renderTools(); render(); surveyPanel(); }
+function setTool(id) { if (S.rec?.on && id !== "record") stopRecord(false); if (S.scan) finishScan(); S.tool = id; S.pending = null; renderTools(); render(); surveyPanel(); }
 function hint(msg) { $("#hint").textContent = msg || TOOLS.find(t => t[0] === S.tool)?.[2] || ""; }
 
 // ---------- drawing ----------
@@ -174,6 +176,7 @@ function render() {
   }
   if (S.rec?.pts.length) el("polyline", { points: S.rec.pts.map(q => q.join(",")).join(" "), class: "rec" }, L.overlay);
   if (S.rec?.dot && f.geo) { const [x, y] = toPx(f.geo, S.rec.dot.lat, S.rec.dot.lon); el("circle", { cx: x, cy: y, r: S.rec.dot.acc / (f.mpp || 1), class: "acc" }, L.overlay); el("circle", { cx: x, cy: y, r: 6, class: "me" }, L.overlay).style.r = "calc(6px / var(--k))"; }
+  for (const w of S.map.wifi || []) if (w.floor === f.id) { const s = 5 / view.t.k; el("rect", { x: w.x - s, y: w.y - s, width: 2 * s, height: 2 * s, class: "wifi" }, L.overlay); }
   if (S.meas?.r) for (const e of S.meas.r.edges) { const a = nodes.get(e.a), b = nodes.get(e.b); if (a.floor === f.id && b.floor === f.id) el("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: "meas" }, L.overlay); }
   if (S.flash) el("circle", { cx: S.flash[0], cy: S.flash[1], r: 22, fill: "none", stroke: "#e6007e", "stroke-width": 4 }, L.overlay);
   renderProps();
@@ -278,6 +281,17 @@ view.onTap = (p) => {
       const tol = 12 / view.t.k, old = (f.pins || []).find(q => Math.hypot(q.x - p[0], q.y - p[1]) < tol);
       pinDialog(f, old || { id: uid("p_"), x: +p[0].toFixed(1), y: +p[1].toFixed(1) }, !old);
       break;
+    }
+    case "wifi": {
+      const tol = 10 / view.t.k, old = (S.map.wifi || []).find(w => w.floor === S.floor && Math.hypot(w.x - p[0], w.y - p[1]) < tol);
+      if (old) { if (confirm("Delete this WiFi point?")) { S.map.wifi = S.map.wifi.filter(w => w !== old); changed(); } return; }
+      if (!wifiAvailable()) { hint("WiFi scans only work in the Campnav Android app."); return; }
+      if (S.scan) return;
+      const at = n ? [n.x, n.y] : p;
+      S.scan = { floor: S.floor, x: +at[0].toFixed(1), y: +at[1].toFixed(1), scans: [], t0: Date.now() };
+      S.scan.sc = new WifiScanner(r => { if (!S.scan || !r.length) return; S.scan.scans.push(r); surveyPanel(); if (S.scan.scans.length >= 3) finishScan(); });
+      if (!S.scan.sc.start()) { S.scan = null; hint("Allow location for Campnav (Android needs it for WiFi scans), then tap again."); return; }
+      S.scan.tm = setTimeout(finishScan, 20000); surveyPanel(); break;
     }
     case "measure": {
       if (!n) { hint("Tap a point on the map's paths."); return; }
@@ -488,8 +502,13 @@ function pinDialog(f, pin, isNew) {
 // Floating panel for the walking surveys.
 function surveyPanel() {
   const box = $("#survey"), f = curFloor();
-  box.hidden = !(S.tool === "record" || (S.tool === "measure" && S.meas?.r));
+  box.hidden = !(S.tool === "record" || (S.tool === "measure" && S.meas?.r) || S.scan);
   if (box.hidden) return;
+  if (S.scan) {
+    const secs = Math.round((Date.now() - S.scan.t0) / 1000);
+    box.innerHTML = `<span>Scanning WiFi: ${S.scan.scans.length} of 3 scans${secs > 10 && !S.scan.scans.length ? ". Slow? Turn off \"Wi-Fi scan throttling\" in the phone's Developer options." : ""}</span><button id="scanStop">Save now</button>`;
+    $("#scanStop").onclick = finishScan; return;
+  }
   if (S.tool === "record") {
     if (!isOutdoor(f) || !f.geo) { box.innerHTML = '<span class="muted">Line the outdoor map up with 3 GPS pins first.</span>'; return; }
     const R = S.rec;
@@ -530,6 +549,14 @@ function applyMeasure(useWalk) {
     toast(`${same.length} links set from your walk.`); changed();
   } else { localStorage.setItem("stride", (M.r.length / steps).toFixed(3)); toast(`Your step length is now ${(M.r.length / steps).toFixed(2)} m on this device.`); }
   S.meas = null; render(); surveyPanel();
+}
+function finishScan() {
+  const W = S.scan; if (!W) return;
+  W.sc.stop(); clearTimeout(W.tm); S.scan = null;
+  const ap = fingerprint(W.scans), k = Object.keys(ap).length;
+  if (k < 3) { toast(`Only ${k} access points heard here. Not saved.`, 4000); surveyPanel(); return; }
+  (S.map.wifi ||= []).push({ id: uid("w_"), floor: W.floor, x: W.x, y: W.y, ap, n: W.scans.length });
+  toast(`WiFi point saved: ${k} access points, ${W.scans.length} scans.`); changed(); surveyPanel();
 }
 function startRecord() {
   const f = curFloor();

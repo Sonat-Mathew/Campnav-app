@@ -11,7 +11,8 @@ export async function showHome(box) {
     <input id="cq" type="search" placeholder="Search for a campus or town" autocomplete="off">
     <h2 id="bmH" hidden>Bookmarked</h2><div id="bm"></div>
     <h2>Campuses</h2><div id="list"><p class="muted">Loading…</p></div>
-    <p class="muted small">Run a campus? <a href="studio.html">Make its map in Campnav Studio</a>.</p></div>`;
+    <p class="muted small">Run a campus? <a href="studio.html">Make its map in Campnav Studio</a>.</p>
+    ${/Android/.test(navigator.userAgent) && !window.CampnavNative ? '<p class="muted small"><a href="https://github.com/Sonat-Mathew/Campnav-app/releases/latest/download/Campnav.apk">Get the Android app</a>: better step counting and WiFi positioning.</p>' : ""}</div>`;
   let me = null;
   const acct = box.querySelector("#acct");
   const refreshMe = async () => {
