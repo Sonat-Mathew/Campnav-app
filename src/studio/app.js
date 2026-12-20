@@ -607,10 +607,31 @@ function runWorker(file, render) {
     try { await workerReady; } catch (err) { return rej(err); }
     const id = uid(); const bytes = await file.arrayBuffer();
     jobs.set(id, { res, rej, progress: ([i, n]) => { $("#saved").textContent = `Reading ${file.name}: page ${i + 1} of ${n}…`; } });
-    worker.postMessage({ id, bytes, name: file.name, render }, [bytes]);
+    worker.postMessage({ id, bytes, name: file.name, render, rules: S.map.labels }, [bytes]);
   });
 }
 $("#addPdf").onclick = () => $("#pdfInput").click();
+$("#labelRules").onclick = () => {
+  const r = S.map.labels || {}, d = document.createElement("dialog"); d.className = "acct";
+  d.innerHTML = `<form><h2>Label rules</h2>
+    <p class="muted">Patterns (regular expressions) for how these plans label things. They apply to PDFs added after you save. Leave empty to use the built-in rules.</p>
+    <label class="f">Corridor labels, besides words like CORRIDOR or PASSAGE (e.g. ^C\\d{3}[A-Z]?$)</label><input name="corridor" value="${esc(r.corridor)}">
+    <label class="f">Room numbers (e.g. ^\\d{3,4}[A-Z]?(-\\d{2})?$)</label><input name="room" value="${esc(r.room)}">
+    <label class="f">Labels to ignore (e.g. ^[SEVL]\\d)</label><input name="ignore" value="${esc(r.ignore)}">
+    <p class="err" style="color:var(--red)"></p>
+    <div class="row"><button class="primary" type="submit">Save</button><button type="button" class="cancel">Cancel</button></div></form>`;
+  d.querySelector(".cancel").onclick = () => { d.close(); d.remove(); };
+  d.querySelector("form").onsubmit = e => {
+    e.preventDefault(); const f = new FormData(e.target), v = {};
+    for (const k of ["corridor", "room", "ignore"]) {
+      const t = f.get(k).trim(); if (!t) continue;
+      try { new RegExp(t); } catch { d.querySelector(".err").textContent = `The ${k} pattern isn't valid.`; return; }
+      v[k] = t;
+    }
+    S.map.labels = Object.keys(v).length ? v : undefined; changed(false); d.close(); d.remove();
+  };
+  document.body.appendChild(d); d.showModal();
+};
 $("#pdfInput").onchange = async ev => {
   const files = [...ev.target.files]; ev.target.value = "";
   if (!files.length) return;
@@ -630,7 +651,7 @@ function importDialog(found) {
   const rows = found.map((f, i) => {
     const url = URL.createObjectURL(new Blob([f.image], { type: "image/png" }));
     const bname = f.file.replace(/\.pdf$/i, "");
-    return `<tr><td><input type="checkbox" checked data-i="${i}" class="use"></td><td><img src="${url}" alt=""></td>
+    return `<tr><td><input type="checkbox" ${f.junk ? "" : "checked"} data-i="${i}" class="use"></td><td><img src="${url}" alt=""></td>
       <td><select class="bsel">${bOpts}<option value="new:${esc(bname)}" selected>New building: ${esc(bname)}</option></select></td>
       <td><input class="fname" value="${esc(f.title?.name || "Floor " + (i + 1))}" size="12"></td>
       <td><input class="flevel" type="number" value="${f.title?.level ?? i}" style="width:60px"></td>

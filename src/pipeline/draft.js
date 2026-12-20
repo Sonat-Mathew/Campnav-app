@@ -8,13 +8,16 @@ const TOILET = /TOILET|URINAL|W\/C|^WC$|WASH|LADIES|GENTS/;
 const NOTE = /^(W\d*|D{1,2}\d?|V\d*|X|CM|WIDE|M2\)?|\(?[\d.]+|\(?[\d.]+M2\)?|\d+X\d+|YOU|ARE|HERE|UP|DN|DOWN)$/;
 const LEVELS = { BASEMENT: -1, GROUND: 0, FIRST: 1, SECOND: 2, THIRD: 3, FOURTH: 4, FIFTH: 5, SIXTH: 6, SEVENTH: 7, EIGHTH: 8 };
 
-export function draftPage(mupdf, page, pageIndex = 0) {
+export function draftPage(mupdf, page, pageIndex = 0, rules = {}) {
+  const rx = t => t ? new RegExp(t, "i") : null;
+  const corrRx = rx(rules.corridor), roomRx = rx(rules.room), ignoreRx = rx(rules.ignore);
+  const isCorr = t => CORRIDOR.test(t) || !!corrRx?.test(t);
   const size = pageSize(page);
   const ink = lineMask(mupdf, page, SC);
   const W = ink.w, H = ink.h;
-  const all = words(mupdf, page).map(w => ({ ...w, text: w.text.toUpperCase(), cx: (w.bbox[0] + w.bbox[2]) / 2, cy: (w.bbox[1] + w.bbox[3]) / 2 }));
+  const all = words(mupdf, page).map(w => ({ ...w, text: w.text.toUpperCase(), cx: (w.bbox[0] + w.bbox[2]) / 2, cy: (w.bbox[1] + w.bbox[3]) / 2 })).filter(w => !ignoreRx?.test(w.text));
   const lettered = all.some(w => /^[A-Z]{1,3}-?\d{3}[A-Z]?$/.test(w.text));
-  const roomNo = t => lettered ? /^[A-Z]{1,3}-?\d{2,4}[A-Z]?$/.test(t) : /^\d{3,4}[A-Z]?$/.test(t);
+  const roomNo = roomRx ? t => roomRx.test(t) && !isCorr(t) : t => lettered ? /^[A-Z]{1,3}-?\d{2,4}[A-Z]?$/.test(t) : /^\d{3,4}[A-Z]?$/.test(t);
 
   const inkLab = labelComponents(dilate(ink, 1), 1);
   const cand = inkLab.comps
@@ -27,8 +30,8 @@ export function draftPage(mupdf, page, pageIndex = 0) {
     if (cand.some(o => o !== c && o.bbox[0] <= c.bbox[0] && o.bbox[1] <= c.bbox[1] && o.bbox[2] >= c.bbox[2] && o.bbox[3] >= c.bbox[3])) continue;
     const box = c.bbox.map(v => v / SC);
     const ws = all.filter(w => w.cx >= box[0] && w.cx <= box[2] && w.cy >= box[1] && w.cy <= box[3]);
-    if (!ws.some(w => roomNo(w.text) || CORRIDOR.test(w.text))) continue;
-    floors.push(draftFloor({ box, ws, ink, all, W, H, roomNo, own: (j) => !others.has(inkLab.labels[j]) }));
+    if (!ws.some(w => roomNo(w.text) || isCorr(w.text))) continue;
+    floors.push(draftFloor({ box, ws, ink, all, W, H, roomNo, isCorr, own: (j) => !others.has(inkLab.labels[j]) }));
   }
   floors.sort((a, b) => b.box[1] - a.box[1]);
   return { page: pageIndex, size, floors };
@@ -75,7 +78,7 @@ function segment(inkL, outside, r, fw, fh) {
   return { labels, comps };
 }
 
-function draftFloor({ box, ws, ink, all, W, H, roomNo, own }) {
+function draftFloor({ box, ws, ink, all, W, H, roomNo, isCorr, own }) {
   const issues = [];
   const pad = 6;
   const px = [Math.max(0, Math.floor(box[0] * SC) - pad), Math.max(0, Math.floor(box[1] * SC) - pad), Math.min(W - 1, Math.ceil(box[2] * SC) + pad), Math.min(H - 1, Math.ceil(box[3] * SC) + pad)];
@@ -104,8 +107,8 @@ function draftFloor({ box, ws, ink, all, W, H, roomNo, own }) {
   };
   const { labels, comps } = segment(inkL, outside, 0, fw, fh);
   const at = lw.map(w => wordSpace(labels, w));
-  const corrIds = new Set(lw.map((w, i) => CORRIDOR.test(w.text) ? at[i] : -1).filter(l => l >= 0));
-  const foreign = (w) => !CORRIDOR.test(w.text) && !TOILET.test(w.text) && !NOTE.test(w.text) && !roomNo(w.text);
+  const corrIds = new Set(lw.map((w, i) => isCorr(w.text) ? at[i] : -1).filter(l => l >= 0));
+  const foreign = (w) => !isCorr(w.text) && !TOILET.test(w.text) && !NOTE.test(w.text) && !roomNo(w.text);
   // Rooms whose door gaps open into a corridor share its space: carve them out by thickening walls inside it.
   const dil = new Map();
   let closeR = 0;
@@ -122,7 +125,7 @@ function draftFloor({ box, ws, ink, all, W, H, roomNo, own }) {
       const sub = labelComponents({ w: bw, h: bh, data: m }, 1);
       const pieceOf = i => { const x = Math.round(lw[i].x) - bx0, y = Math.round(lw[i].y) - by0; for (let rr = 0; rr <= r + 3; rr++) for (let dy = -rr; dy <= rr; dy++) for (let dx = -rr; dx <= rr; dx++) { const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= bw || Y >= bh) continue; const l = sub.labels[Y * bw + X]; if (l >= 0) return l; } return -1; };
       const pieces = idx.map(pieceOf);
-      const corrPieces = new Set(idx.map((i, k) => CORRIDOR.test(lw[i].text) ? pieces[k] : -1).filter(l => l >= 0));
+      const corrPieces = new Set(idx.map((i, k) => isCorr(lw[i].text) ? pieces[k] : -1).filter(l => l >= 0));
       const clash = idx.some((i, k) => foreign(lw[i]) && corrPieces.has(pieces[k]));
       if (clash && r < 20) continue;
       const roomPieces = new Set(idx.map((i, k) => foreign(lw[i]) && !corrPieces.has(pieces[k]) ? pieces[k] : -1).filter(l => l >= 0));

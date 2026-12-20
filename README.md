@@ -41,7 +41,7 @@ PLANS_DIR=/path/to/pdfs npm test   # also runs the draft pipeline on real plans
 ## How the draft is made
 
 1. Render only the dark vector lines of each PDF page (no text) and find the large drawings: each one is a floor. The nearest "... FLOOR" title gives its name and level.
-2. Split the free space into regions. Regions labelled PASSAGE, CORRIDOR, LOBBY, VERANDAH, PORCH and similar are corridors; regions with a room number or name are rooms. Where a door gap joins a room to a corridor, walls are thickened inside that region until the room separates.
+2. Split the free space into regions. Regions labelled PASSAGE, CORRIDOR, LOBBY, VERANDAH, PORCH and similar are corridors; regions with a room number or name are rooms. Plans that label things differently (corridor codes such as `C201`, other room-number styles, stair or lift codes) get their own patterns under "Label rules" in the studio, applied to PDFs added after saving. Pages with no floor that has both rooms and a corridor (covers, roof, room lists) start unticked when other pages of the PDF have one. Where a door gap joins a room to a corridor, walls are thickened inside that region until the room separates.
 3. The corridor's centre line (thinning plus pruning of short branches) becomes the walking graph.
 4. Each room gets a door on the wall it shares with a corridor, nearest its printed number or "D" door mark.
 5. Clusters of thin parallel strips are stairs. Stairs on consecutive floors are matched after lining up the two floors.

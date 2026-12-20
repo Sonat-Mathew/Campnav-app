@@ -4,13 +4,19 @@ import { draftPage } from "./draft.js";
 
 export const IMG = 3; // floor image pixels per PDF point
 
-export function processPdf(mupdf, bytes, fileName = "", onProgress = () => {}) {
+export function processPdf(mupdf, bytes, fileName = "", onProgress = () => {}, rules = {}) {
   const doc = openPdf(mupdf, bytes);
-  const n = doc.countPages(), floors = [];
+  const n = doc.countPages(), floors = [], pages = [];
   for (let i = 0; i < n; i++) {
     onProgress(i, n);
     const page = doc.loadPage(i);
-    const d = draftPage(mupdf, page, i);
+    pages.push({ page, d: draftPage(mupdf, page, i, rules) });
+  }
+  // Pages with no floor that has both rooms and a corridor (covers, site plans, room lists) are marked junk when other pages have one.
+  const real = d => d.floors.some(fl => !fl.issues.some(s => s.kind === "no-corridor") && fl.graph.nodes.some(nd => nd.type === "room"));
+  const anyReal = pages.some(p => real(p.d));
+  for (const { page, d } of pages) {
+    const i = d.page, junk = anyReal && !real(d);
     for (const fl of d.floors) {
       const SC = fl.rasterScale, k = IMG / SC;
       const clip = [fl.px[0] / SC, fl.px[1] / SC, (fl.px[2] + 1) / SC, (fl.px[3] + 1) / SC];
@@ -29,6 +35,7 @@ export function processPdf(mupdf, bytes, fileName = "", onProgress = () => {}) {
         nodes, edges: fl.graph.edges.map(e => ({ a: e.a, b: e.b })),
         issues: fl.issues.map(s => ({ ...s, x: s.x != null ? s.x * k : undefined, y: s.y != null ? s.y * k : undefined })),
         scaleHints: fl.scaleHints.map(h => ({ ...h, mPerPx: h.mPerPx / k })),
+        ...(junk && { junk }),
       });
     }
   }
