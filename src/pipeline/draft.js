@@ -108,13 +108,14 @@ function draftFloor({ box, ws, ink, all, W, H, roomNo, isCorr, own }) {
   const { labels, comps } = segment(inkL, outside, 0, fw, fh);
   const at = lw.map(w => wordSpace(labels, w));
   const corrIds = new Set(lw.map((w, i) => isCorr(w.text) ? at[i] : -1).filter(l => l >= 0));
-  const foreign = (w) => !isCorr(w.text) && !TOILET.test(w.text) && !NOTE.test(w.text) && !roomNo(w.text);
+  const foreign = (w, t) => !isCorr(w.text) && (t || !TOILET.test(w.text)) && !NOTE.test(w.text) && !roomNo(w.text);
   // Rooms whose door gaps open into a corridor share its space: carve them out by thickening walls inside it.
+  // Toilets are carved too when a thickening below the largest one separates them; otherwise they stay in the corridor.
   const dil = new Map();
   let closeR = 0;
-  for (const K of [...corrIds]) {
+  for (const K of [...corrIds]) carve: for (const t of [true, false]) {
     const idx = lw.map((w, i) => i).filter(i => at[i] === K);
-    if (!idx.some(i => foreign(lw[i]))) continue;
+    if (!idx.some(i => foreign(lw[i], t))) continue;
     const c = comps[K];
     for (const r of [2, 4, 6, 9, 12, 16, 20]) {
       if (!dil.has(r)) dil.set(r, dilate(inkL, r).data);
@@ -126,9 +127,10 @@ function draftFloor({ box, ws, ink, all, W, H, roomNo, isCorr, own }) {
       const pieceOf = i => { const x = Math.round(lw[i].x) - bx0, y = Math.round(lw[i].y) - by0; for (let rr = 0; rr <= r + 3; rr++) for (let dy = -rr; dy <= rr; dy++) for (let dx = -rr; dx <= rr; dx++) { const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= bw || Y >= bh) continue; const l = sub.labels[Y * bw + X]; if (l >= 0) return l; } return -1; };
       const pieces = idx.map(pieceOf);
       const corrPieces = new Set(idx.map((i, k) => isCorr(lw[i].text) ? pieces[k] : -1).filter(l => l >= 0));
-      const clash = idx.some((i, k) => foreign(lw[i]) && corrPieces.has(pieces[k]));
+      const clash = idx.some((i, k) => foreign(lw[i], t) && corrPieces.has(pieces[k]));
       if (clash && r < 20) continue;
-      const roomPieces = new Set(idx.map((i, k) => foreign(lw[i]) && !corrPieces.has(pieces[k]) ? pieces[k] : -1).filter(l => l >= 0));
+      if (clash && t) break;
+      const roomPieces = new Set(idx.map((i, k) => foreign(lw[i], t) && !corrPieces.has(pieces[k]) ? pieces[k] : -1).filter(l => l >= 0));
       const newId = new Map();
       for (const p of roomPieces) { const id = comps.length; comps.push({ id, area: 0, bbox: [1e9, 1e9, -1, -1] }); newId.set(p, id); }
       // Grow pieces back over K, nearest piece wins.
@@ -146,7 +148,7 @@ function draftFloor({ box, ws, ink, all, W, H, roomNo, isCorr, own }) {
       }
       idx.forEach((i, k) => { if (newId.has(pieces[k])) at[i] = newId.get(pieces[k]); });
       closeR = Math.max(closeR, r);
-      break;
+      break carve;
     }
   }
   if (!corrIds.size) issues.push({ kind: "no-corridor", msg: "No corridor found on this floor. Draw one in the editor." });
