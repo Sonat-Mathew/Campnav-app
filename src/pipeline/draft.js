@@ -157,7 +157,7 @@ function draftFloor({ box, ws, ink, all, W, H, roomNo, own }) {
   const stairs = cluster([...spaces.values()].filter(isStripe), 4 * SC).filter(g => g.length >= 5).map(g => {
     const b = [Math.min(...g.map(s => s.bbox[0])), Math.min(...g.map(s => s.bbox[1])), Math.max(...g.map(s => s.bbox[2])), Math.max(...g.map(s => s.bbox[3]))];
     return { bbox: b, cx: (b[0] + b[2]) / 2, cy: (b[1] + b[3]) / 2 };
-  }).filter(s => Math.min(s.bbox[2] - s.bbox[0], s.bbox[3] - s.bbox[1]) >= 10 * SC);
+  }).filter(s => Math.min(s.bbox[2] - s.bbox[0], s.bbox[3] - s.bbox[1]) >= 6 * SC);
   const stairIds = new Set();
   // Small unlabelled spaces that touch two corridor spaces (steps, thresholds) join the corridor.
   for (const s of spaces.values()) {
@@ -223,7 +223,7 @@ function draftFloor({ box, ws, ink, all, W, H, roomNo, own }) {
     const centre = [(s.bbox[0] + s.bbox[2]) / 2, (s.bbox[1] + s.bbox[3]) / 2];
     const dm = lw.filter(w => /^D{1,2}\d?$/.test(w.text) && w.x >= s.bbox[0] - 12 && w.x <= s.bbox[2] + 12 && w.y >= s.bbox[1] - 12 && w.y <= s.bbox[3] + 12);
     dm.sort((a, b) => Math.hypot(a.x - centre[0], a.y - centre[1]) - Math.hypot(b.x - centre[0], b.y - centre[1]));
-    const target = r.markOut || (dm[0] ? [dm[0].x, dm[0].y] : centre);
+    const target = r.markOut || (dm[0] ? [dm[0].x, dm[0].y] : r.marks[0] || centre);
     const d = doorPoint(s, labels, jm, target, 8 * SC, fw, fh);
     const label = [r.nums.join(" / "), r.name].filter(Boolean).join(" ");
     if (!d) issues.push({ kind: "no-door", x: target[0], y: target[1], msg: `${label || "Unnamed room"} has no corridor beside it. Link it by hand.` });
