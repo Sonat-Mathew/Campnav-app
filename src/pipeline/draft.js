@@ -212,11 +212,11 @@ function draftFloor({ box, ws, ink, all, W, H, roomNo, isCorr, own }) {
     const nums = s.words.filter(w => roomNo(w.text));
     const nameWords = s.words.filter(w => !roomNo(w.text) && !NOTE.test(w.text));
     if (!nums.length && !nameWords.length) continue;
-    rooms.set(s.id, { space: s, nums: nums.map(w => w.text), name: phrase(nameWords), marks: nums.map(w => [w.x, w.y]) });
+    rooms.set(s.id, { space: s, nums: [...new Set(nums.map(w => w.text))], name: phrase(nameWords), marks: nums.map(w => [w.x, w.y]) });
   }
   for (const s of spaces.values()) if (corrIds.has(s.id)) for (const w of s.words.filter(w => roomNo(w.text))) {
     const r = roomBeside([w.x, w.y], rooms, labels, fw, fh);
-    if (r) { r.nums.push(w.text); r.markOut = r.markOut || [w.x, w.y]; }
+    if (r) { if (!r.nums.includes(w.text)) r.nums.push(w.text); r.markOut = r.markOut || [w.x, w.y]; }
     else issues.push({ kind: "orphan-number", x: w.x, y: w.y, msg: `${w.text} is printed in a corridor with no room beside it.` });
   }
 
