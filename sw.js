@@ -14,6 +14,6 @@ self.addEventListener("fetch", e => {
     return;
   }
   if (u.origin !== location.origin || u.pathname.includes("/vendor/mupdf/")) return;
-  e.respondWith(fetch(r).then(res => { if (res.ok) { const copy = res.clone(); caches.open(APP).then(c => c.put(r, copy)); } return res; })
+  e.respondWith(fetch(r, { cache: "no-cache" }).then(res => { if (res.ok) { const copy = res.clone(); caches.open(APP).then(c => c.put(r, copy)); } return res; })
     .catch(() => caches.match(r, { ignoreSearch: u.pathname.endsWith("/") || u.pathname.endsWith("index.html") })));
 });

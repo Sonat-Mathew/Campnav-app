@@ -236,10 +236,11 @@ function liveUpdate(p) {
     view.centerOn(p.x, p.y, S._k ?? want); S._k = view.t.k;
   }
   const left = S.v[S.v.length - 1].d - L.s;
-  const next = S.dirs.find(d => d.d > L.s + 0.5);
+  const next = S.dirs.find(d => d.d > L.s + (d.kind === "floor" ? -0.01 : 0.5));
   let big = next ? next.text.replace(/^Walk [^,]+, then (.)/, (m, c) => c.toUpperCase()) : "You have arrived";
   let small = next ? `In ${unit(next.d - L.s)}` : "";
   if (L.hold >= 0) { big = transitionText(S.map, S.idx, S.v[L.hold], S.v[L.hold + 1], S.v[L.hold + 1].edge); small = "Tap the button when you get there"; }
+  else if (L.isBridge(L.seg())) { const i = L.seg(); big = transitionText(S.map, S.idx, S.v[i], S.v[i + 1], S.v[i + 1].edge); small = `${unit(S.v[i + 1].d - L.s)} to the end of the bridge`; }
   else if (L.wrongWay()) { big = "Turn around"; small = L.rev ? "You are walking away from the route" : "The route goes the other way"; }
   if (left < 0.5) { big = `You have arrived at ${nodeLabel(S.v[S.v.length - 1].node)}`; small = ""; }
   $("#banner").innerHTML = `<div class="big">${esc(big)}</div><div>${esc(small)}${small ? " · " : ""}${unit(Math.max(0, left))} left</div>`;
@@ -259,12 +260,14 @@ function renderLiveBar() {
   if (L.hold >= 0) {
     const f = floorOf(S.v[L.hold + 1].floor);
     const e = S.v[L.hold + 1].edge, b = bOf(f);
-    bar.innerHTML = `<button id="floorBtn" class="primary">${e?.kind === "entrance" ? (b?.outdoor ? "I'm outside" : `I'm inside ${esc(b?.name || "")}`) : `I'm on the ${esc(f.name.toLowerCase())}`}</button>`;
+    bar.innerHTML = `<button id="floorBtn" class="primary">${e?.kind === "entrance" ? (b?.outdoor ? "I'm outside" : `I'm inside ${esc(b?.name || "")}`) : L.isBridge(L.hold) ? `I've crossed into ${esc(b?.name || "the next block")}` : `I'm on the ${esc(f.name.toLowerCase())}`}</button>`;
     $("#floorBtn").onclick = () => L.confirmFloor();
     return;
   }
-  bar.innerHTML = `<button id="stop">Stop</button><span class="grow muted">${L.steps} steps counted</span><button id="whereBtn">Where am I?</button><button id="toolsBtn" aria-label="Sensor tools">⚙</button>`;
+  const br = L.bridgeAhead(), bb = br >= 0 && bOf(floorOf(S.v[br + 1].floor));
+  bar.innerHTML = `${br >= 0 ? `<button id="floorBtn" class="primary">I've crossed into ${esc(bb?.name || "the next block")}</button>` : ""}<button id="stop">Stop</button><span class="grow muted">${L.steps} steps counted</span><button id="whereBtn">Where am I?</button><button id="toolsBtn" aria-label="Sensor tools">⚙</button>`;
   $("#stop").onclick = stopLive;
+  if (br >= 0) $("#floorBtn").onclick = () => L.confirmFloor();
   $("#whereBtn").onclick = () => { stopLive(); openSearch("from"); };
   $("#toolsBtn").onclick = () => { const t = $("#tools"); t.hidden = !t.hidden; renderTools(); };
 }

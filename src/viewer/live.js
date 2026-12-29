@@ -70,7 +70,7 @@ export class Live {
     const a = v[i], b = v[i + 1] || a;
     if (a.floor !== b.floor) {
       const half = (a.d + b.d) / 2;
-      const p = this.hold === i || this.s < half ? a : b;
+      const p = this.hold === i || this.isBridge(i) || this.s < half ? a : b;
       return { floor: p.floor, x: p.x, y: p.y, i, bearing: this.lastBearing ?? 0 };
     }
     const t = b.d > a.d ? Math.min(1, Math.max(0, (this.s - a.d) / (b.d - a.d))) : 0;
@@ -83,6 +83,13 @@ export class Live {
     const lo = this.s - back * this.stride, hi = this.s + ahead * this.stride;
     for (let i = 0; i + 1 < this.v.length; i++) if (this.isBridge(i) && this.v[i + 1].d >= lo && this.v[i].d <= hi) return true;
     return false;
+  }
+  bridgeAhead() {
+    for (let i = this.seg(); i + 1 < this.v.length; i++) {
+      if (this.v[i].d > this.s + 5 * this.stride || (this.needsTap(i) && !this.passed.has(i))) return -1;
+      if (this.isBridge(i) && !this.passed.has(i)) return i;
+    }
+    return -1;
   }
   needsTap(i) { const a = this.v[i], b = this.v[i + 1]; return b && a.floor !== b.floor && (b.edge?.kind === "stairs" || b.edge?.kind === "lift" || b.edge?.kind === "entrance" || a.node.type === "stairs" || a.node.type === "lift"); }
   step(n = 1) {
@@ -127,15 +134,17 @@ export class Live {
     for (let i = this.seg(); i < this.v.length - 1; i++) {
       if (this.v[i].d > s) break;
       if (this.needsTap(i) && !this.passed.has(i)) { s = this.v[i].d; this.hold = i; this.log("hold " + i); this.onHold?.(i); break; }
+      if (this.isBridge(i) && !this.passed.has(i) && s >= this.v[i + 1].d) { s = this.v[i + 1].d - 1e-6; this.hold = i; this.log("hold bridge " + i); this.onHold?.(i); break; }
     }
     this.s = s;
     this.update();
   }
   confirmFloor() {
-    if (this.hold < 0) return;
-    this.passed.add(this.hold);
-    this.s = this.v[this.hold + 1].d;
-    this.hold = -1; this.log("stairs-done");
+    const i = this.hold >= 0 ? this.hold : this.bridgeAhead();
+    if (i < 0) return;
+    this.passed.add(i);
+    this.s = this.v[i + 1].d;
+    this.hold = -1; this.log(this.isBridge(i) ? "bridge-done" : "stairs-done");
     this.calib = [];
     this.update();
   }
