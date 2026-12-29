@@ -13,7 +13,7 @@ export class Live {
     this.corners = [];
     for (let k = 1; k < v.length - 1; k++) {
       const a = v[k - 1], b = v[k], c = v[k + 1];
-      if (a.floor !== b.floor || b.floor !== c.floor) continue;
+      if (a.floor !== b.floor || b.floor !== c.floor || Math.hypot(b.x - a.x, b.y - a.y) < 0.5 || Math.hypot(c.x - b.x, c.y - b.y) < 0.5) continue;
       const turn = angleDiff(bearing(a, b), bearing(b, c));
       if (Math.abs(turn) >= 35) this.corners.push({ d: b.d, turn, out: bearing(b, c) });
     }
@@ -78,6 +78,12 @@ export class Live {
     this.lastBearing = br;
     return { floor: a.floor, x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y), i, bearing: br };
   }
+  isBridge(i) { const b = this.v[i + 1]; return !!b && this.v[i].floor !== b.floor && !this.needsTap(i); }
+  nearBridge(back, ahead) {
+    const lo = this.s - back * this.stride, hi = this.s + ahead * this.stride;
+    for (let i = 0; i + 1 < this.v.length; i++) if (this.isBridge(i) && this.v[i + 1].d >= lo && this.v[i].d <= hi) return true;
+    return false;
+  }
   needsTap(i) { const a = this.v[i], b = this.v[i + 1]; return b && a.floor !== b.floor && (b.edge?.kind === "stairs" || b.edge?.kind === "lift" || b.edge?.kind === "entrance" || a.node.type === "stairs" || a.node.type === "lift"); }
   step(n = 1) {
     for (let k = 0; k < n; k++) {
@@ -94,7 +100,7 @@ export class Live {
   mapHeading() { this.syncOffset(); return this.heading == null || this.offset == null ? null : (this.heading - this.offset + 360) % 360; }
   // A step taken facing back along the route, with no nearby part of the route going that way, moves the arrow back.
   backwards() {
-    const f = this.mapHeading(); if (f == null || this.hold >= 0) return false;
+    const f = this.mapHeading(); if (f == null || this.hold >= 0 || this.nearBridge(0, 0)) return false;
     const p = this.pos();
     if (Math.abs(angleDiff(p.bearing, f)) <= 135) return false;
     const win = 4 * this.stride, v = this.v;
@@ -111,7 +117,7 @@ export class Live {
   // "Turn around": facing well away from the route, not right at a corner (a lower bar once walking backwards).
   wrongWay() {
     const f = this.facing();
-    if (f == null || this.nearCorner(4) || this.hold >= 0) return false;
+    if (f == null || this.nearCorner(4) || this.hold >= 0 || this.nearBridge(0, 0)) return false;
     return Math.abs(f) > (this.rev ? 100 : 120);
   }
   onRoute() { this.bad = 0; this.mute = 20; }
@@ -156,7 +162,7 @@ export class Live {
       if (this.calib.length > 5) this.calib.shift();
       const c = this.calib[4];
       if (this.calib.length === 5 && this.calib.every(x => Math.abs(angleDiff(c, x)) < 25)) { this.offset = c; this.log("calibrated " + c.toFixed(0)); }
-    } else {
+    } else if (!this.nearBridge(2, 2)) {
       const d = angleDiff((this.offset + p.bearing) % 360, this.heading);
       if (Math.abs(d) < 40) { this.offset = (this.offset + 0.05 * d + 360) % 360; this.bad = 0; }
       else if (!this.nearCorner(6) && !this.turn.active && Math.abs(d) <= 135) this.bad++;
@@ -174,7 +180,7 @@ export class Live {
     T.stable = ch < 5 ? T.stable + 1 : 0;
     if (T.stable < 2) return;
     const net = angleDiff(T.ref, h); T.active = false; T.ref = h;
-    if (Math.abs(net) < 50 || performance.now() - T.lastStep > 3000 || this.hold >= 0) return;
+    if (Math.abs(net) < 50 || performance.now() - T.lastStep > 3000 || this.hold >= 0 || this.nearBridge(4, 8)) return;
     const maxAhead = 8 * this.stride, maxBack = 3 * this.stride;
     let best = null;
     for (const c of this.corners) {
