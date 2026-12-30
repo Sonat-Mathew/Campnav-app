@@ -13,9 +13,9 @@ export class StepDetector {
   }
   async start() {
     if (phoneStepSensor() && localStorage.getItem("stepSource") !== "accel") {
-      this._ns = () => this.onStep(1);
+      this._ns = () => this.fuse("n", 1);
       addEventListener("nativestep", this._ns);
-      if (native.startSteps()) { this.source = "phone"; return; }
+      if (native.startSteps()) { this.source = "phone"; addEventListener("devicemotion", this._motion); return; }
       removeEventListener("nativestep", this._ns); native.stopSteps(); this._ns = null;
     }
     this.source = "accel";
@@ -25,6 +25,16 @@ export class StepDetector {
   stop() {
     if (this._ns) { removeEventListener("nativestep", this._ns); native.stopSteps(); this._ns = null; }
     removeEventListener("devicemotion", this._motion);
+  }
+  fuse(src, k) {
+    const t = performance.now();
+    let b = this.bout;
+    if (!b || t - b.last > 3000) b = this.bout = { a: 0, n: 0, out: 0, lead: null, t0: 0 };
+    b.last = t; b[src] += k;
+    if (src === "n" && !b.t0) b.t0 = t;
+    if (src === "n" && b.lead == null && t - b.t0 > 2000) { b.lead = Math.max(0, b.a - b.n); this.log("lead " + b.lead); }
+    const want = b.lead == null ? Math.max(b.a, b.n) : b.n + b.lead;
+    if (want > b.out) { this.onStep(want - b.out); b.out = want; }
   }
   onMotion(e) {
     const a = e.accelerationIncludingGravity; if (!a || a.x == null) return;
@@ -41,8 +51,8 @@ export class StepDetector {
       if (t - s.last < 0.3) return;
       if (t - s.last > 1.5) s.cands = [];
       s.last = t; s.cands.push(t);
-      if (s.cands.length === 3) this.onStep(3); // the rhythm is confirmed: count the first three
-      else if (s.cands.length > 3) this.onStep(1);
+      const n = s.cands.length === 3 ? 3 : s.cands.length > 3 ? 1 : 0; // the rhythm is confirmed: count the first three
+      if (n) this.source === "phone" ? this.fuse("a", n) : this.onStep(n);
     } else if (!s.armed && x < this.sens * 0.4) s.armed = true;
   }
 }
