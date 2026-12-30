@@ -53,17 +53,21 @@ function renderFloors() {
   const box = $("#floors"); box.innerHTML = "";
   const cur = floorOf(S.floor);
   const routeFloors = new Set(S.v?.map(x => x.floor) || []);
+  const tog = document.createElement("button"); tog.className = "on";
+  tog.textContent = (cur ? `${S.map.buildings.find(b => b.id === cur.building)?.name || ""} · ${cur.name.replace(/ floor$/i, "")}` : "Floors") + (S.floorsOpen ? " ▴" : " ▾");
+  tog.onclick = () => { S.floorsOpen = !S.floorsOpen; renderFloors(); }; box.appendChild(tog);
+  if (!S.floorsOpen) return;
   for (const b of S.map.buildings) {
     const fl = S.map.floors.filter(f => f.building === b.id).sort((a, c) => c.level - a.level);
     if (!fl.length) continue;
     const isCur = cur?.building === b.id;
     const h = document.createElement("div"); h.className = "bname"; h.textContent = b.name; box.appendChild(h);
-    if (!isCur) { const btn = document.createElement("button"); btn.textContent = "Show"; btn.onclick = () => showFloor((fl.find(f => routeFloors.has(f.id)) || fl.find(f => f.level === 0) || fl[fl.length - 1]).id, true); box.appendChild(btn); continue; }
+    if (!isCur) { const btn = document.createElement("button"); btn.textContent = "Show"; btn.onclick = () => { S.floorsOpen = false; showFloor((fl.find(f => routeFloors.has(f.id)) || fl.find(f => f.level === 0) || fl[fl.length - 1]).id, true); }; box.appendChild(btn); continue; }
     for (const f of fl) {
       const btn = document.createElement("button");
       btn.textContent = f.name.replace(/ floor$/i, "") + (routeFloors.has(f.id) ? " •" : "");
       btn.className = f.id === S.floor ? "on" : "";
-      btn.onclick = () => { S.follow = false; showFloor(f.id, true); };
+      btn.onclick = () => { S.follow = false; S.floorsOpen = false; showFloor(f.id, true); };
       box.appendChild(btn);
     }
   }
