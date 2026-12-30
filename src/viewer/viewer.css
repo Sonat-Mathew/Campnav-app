@@ -51,6 +51,7 @@ body.viewer { display: flex; flex-direction: column; height: 100vh; height: 100d
 .star { font-size: 20px; border: 0; background: none; }
 #campusBar { display: flex; align-items: center; gap: 6px; padding: 6px 10px 0; background: #fff; }
 #campusBar b { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#campusName small { display: block; font-weight: 400; font-size: 11px; }
 .small { font-size: 13px; }
 #gpsBtn { position: absolute; left: 8px; bottom: 8px; z-index: 2; font-size: 20px; width: 44px; height: 44px; border-radius: 50%; box-shadow: 0 1px 4px rgba(0,0,0,.2); }
 #gpsBtn.on { color: #1f5eff; }

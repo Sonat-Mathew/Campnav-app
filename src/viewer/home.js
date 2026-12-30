@@ -3,6 +3,7 @@ import * as cloud from "../cloud.js";
 import { signInDialog } from "../ui/account.js";
 import { UPDATED } from "../config.js";
 
+export const updatedText = () => new Date(UPDATED).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 export async function showHome(box) {
@@ -13,7 +14,7 @@ export async function showHome(box) {
     <h2 id="bmH" hidden>Bookmarked</h2><div id="bm"></div>
     <h2>Campuses</h2><div id="list"><p class="muted">Loading…</p></div>
     <p class="muted small">Run a campus? <a href="studio.html">Make its map in Campnav Studio</a>.</p>
-    <p class="muted small">App updated ${new Date(UPDATED).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" })} IST</p>
+    <p class="muted small">App updated ${updatedText()} IST</p>
     ${/Android/.test(navigator.userAgent) && !window.CampnavNative ? '<p class="muted small"><a href="https://github.com/Sonat-Mathew/Campnav-app/releases/latest/download/Campnav.apk">Get the Android app</a>: better step counting and WiFi positioning.</p>' : ""}</div>`;
   let me = null;
   const acct = box.querySelector("#acct");

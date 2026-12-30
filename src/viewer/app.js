@@ -3,7 +3,7 @@ import { index, route, search, nodeLabel } from "../core/map.js";
 import { routeLine, directions, transitionText } from "../core/directions.js";
 import { loadMap } from "./load.js";
 import { Live } from "./live.js";
-import { showHome, bookmarkButton } from "./home.js";
+import { showHome, bookmarkButton, updatedText } from "./home.js";
 import { toPx } from "../core/geo.js";
 import { Gps, gpsProblem } from "../ui/gps.js";
 import { phoneStepSensor } from "../ui/steps.js";
@@ -29,7 +29,7 @@ async function init() {
   if (!m) { $("#top").hidden = true; return showHome($("#home")); }
   S.map = m; S.idx = index(m);
   document.title = `${m.name || "Campus"} · Campnav`;
-  $("#campusBar").hidden = false; $("#campusName").textContent = m.name + (m.offline ? " (offline copy)" : "");
+  $("#campusBar").hidden = false; $("#campusName").textContent = m.name + (m.offline ? " (offline copy)" : ""); $("#campusName").insertAdjacentHTML("beforeend", `<small class="muted">App updated ${updatedText()}</small>`);
   $("#toHome").onclick = () => { location.href = location.pathname; };
   if (m.campus) { $("#star").hidden = false; bookmarkButton($("#star"), m.campus.id); initSharing(); }
   const q = new URLSearchParams(location.search);
