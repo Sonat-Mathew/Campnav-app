@@ -212,6 +212,7 @@ async function startLive() {
     onOffRoute: () => offRouteCard(),
     log: ev => S.logRows.push([Math.round(performance.now()), ev]),
   });
+  L.autoBridge = localStorage.getItem("bridgeMode") === "auto";
   S.live = L; S.follow = true; S.logRows = []; S.offWarned = false;
   await L.start();
   if (S.v.some(x => floorOf(x.floor)?.geo)) startGps();
@@ -278,13 +279,15 @@ function renderTools() {
     ${phoneStepSensor() ? `<div class="row">Steps from: ${L.det.source === "phone" ? "phone's step sensor" : "accelerometer"} <button id="stepSrc">Use ${localStorage.getItem("stepSource") === "accel" ? "step sensor" : "accelerometer"} next time</button></div>` : ""}
     <label class="row">Step sensitivity <input id="sens" type="range" min="0.4" max="3" step="0.1" value="${L.sens}"> <span id="sensV">${L.sens}</span></label>
     <label class="row">Step length (m) <input id="stride" type="number" step="0.01" min="0.3" max="1.2" value="${stride()}" style="width:80px"></label>
-    <div class="row"><button id="addStep">Add a step</button><button id="turnMap">Turn map: ${localStorage.getItem("turnMap") === "0" ? "off" : "on"}</button><button id="dlLog">Download log</button></div>`;
+    <div class="row"><button id="addStep">Add a step</button><button id="turnMap">Turn map: ${localStorage.getItem("turnMap") === "0" ? "off" : "on"}</button><button id="dlLog">Download log</button></div>
+    <div class="row"><button id="bridgeMode">Bridges: ${L.autoBridge ? "move automatically" : "tap to confirm"}</button></div>`;
   $("#closeTools").onclick = () => { t.hidden = true; };
   $("#sens").oninput = e => { L.sens = +e.target.value; $("#sensV").textContent = L.sens; localStorage.setItem("stepSens", L.sens); };
   $("#stride").onchange = e => { const v = parseFloat(e.target.value); if (v > 0.2 && v < 1.5) { localStorage.setItem("stride", v); L.stride = v; } };
   $("#addStep").onclick = () => L.step();
   $("#stepSrc")?.addEventListener("click", () => { localStorage.setItem("stepSource", localStorage.getItem("stepSource") === "accel" ? "phone" : "accel"); renderTools(); });
   $("#turnMap").onclick = () => { localStorage.setItem("turnMap", localStorage.getItem("turnMap") === "0" ? "1" : "0"); if (localStorage.getItem("turnMap") === "0") { view.t.rot = 0; view.apply(); } renderTools(); };
+  $("#bridgeMode").onclick = () => { L.autoBridge = !L.autoBridge; localStorage.setItem("bridgeMode", L.autoBridge ? "auto" : "tap"); renderTools(); renderLiveBar(); };
   $("#dlLog").onclick = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["t_ms,event\n" + S.logRows.map(r => r.join(",")).join("\n")], { type: "text/csv" })); a.download = "livelog.csv"; a.click(); };
 }
 // ---------- GPS (outdoor map only) ----------

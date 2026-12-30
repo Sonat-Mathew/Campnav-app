@@ -85,6 +85,7 @@ export class Live {
     return false;
   }
   bridgeAhead() {
+    if (this.autoBridge) return -1;
     for (let i = this.seg(); i + 1 < this.v.length; i++) {
       if (this.v[i].d > this.s + 5 * this.stride || (this.needsTap(i) && !this.passed.has(i))) return -1;
       if (this.isBridge(i) && !this.passed.has(i)) return i;
@@ -134,7 +135,7 @@ export class Live {
     for (let i = this.seg(); i < this.v.length - 1; i++) {
       if (this.v[i].d > s) break;
       if (this.needsTap(i) && !this.passed.has(i)) { s = this.v[i].d; this.hold = i; this.log("hold " + i); this.onHold?.(i); break; }
-      if (this.isBridge(i) && !this.passed.has(i) && s >= this.v[i + 1].d) { s = this.v[i + 1].d - 1e-6; this.hold = i; this.log("hold bridge " + i); this.onHold?.(i); break; }
+      if (!this.autoBridge && this.isBridge(i) && !this.passed.has(i) && s >= this.v[i + 1].d) { s = this.v[i + 1].d - 1e-6; this.hold = i; this.log("hold bridge " + i); this.onHold?.(i); break; }
     }
     this.s = s;
     this.update();
